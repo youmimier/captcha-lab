@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>验证码学习台</title>
+<style>
+:root{--bg:#f6f8fa;--panel:#fff;--line:#e3e8ee;--ink:#1a2028;--muted:#67727e;
+ --blue:#2563eb;--blue-soft:#eff4ff;--ok:#0f7b4f;--ok-soft:#e6f5ee;--warn:#8a5a12;
+ --warn-soft:#fdf3e2;--bad:#b42318;--code:#111826;--code-ink:#d6e2f0;
+ --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--blue);text-decoration:none}
+.wrap{max-width:1080px;margin:0 auto;padding:18px 22px 80px}
+.top{display:flex;align-items:baseline;gap:14px;margin-bottom:14px}
+.top h1{font-size:20px;margin:0}
+.top .sub{color:var(--muted);font-size:12.5px}
+.top .right{margin-left:auto;display:flex;gap:8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+.card>h2{font-size:14px;margin:0 0 10px;color:var(--muted);font-weight:500}
+h2.big{font-size:16px;color:var(--ink);font-weight:600}
+input,select,textarea{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:7px;font:inherit;font-size:14px;background:#fff;color:var(--ink)}
+textarea{resize:vertical;line-height:1.6}
+input:focus,textarea:focus,select:focus{outline:2px solid var(--blue-soft);border-color:var(--blue)}
+label.f{display:block;font-size:12px;color:var(--muted);margin:0 0 3px}
+.fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{font:inherit;font-size:13px;padding:6px 11px;border-radius:7px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer}
+button:hover{background:#f6f8fb}
+button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+button.danger{color:var(--bad);border-color:#f3c9c4}
+.b{display:inline-block;font-size:12px;padding:2px 8px;border-radius:20px;white-space:nowrap}
+.b.ok{background:var(--ok-soft);color:var(--ok)}
+.b.warn{background:var(--warn-soft);color:var(--warn)}
+.b.mute{background:#eef1f4;color:var(--muted)}
+.hint{font-size:12.5px;color:var(--muted)}
+.mono{font-family:var(--mono);font-size:12.5px}
+/* 顶部进度矩阵 */
+.mrow{display:flex;align-items:center;gap:10px;padding:5px 0;border-bottom:1px dashed var(--line)}
+.mrow:last-child{border-bottom:none}
+.mname{width:190px;flex:none;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cells{display:flex;gap:4px;flex:1}
+.cell{width:26px;height:22px;border-radius:5px;display:flex;align-items:center;justify-content:center;
+ font-size:11px;cursor:pointer;user-select:none;border:1px solid var(--line);color:var(--muted);background:#f7f9fb}
+.cell.ok{background:var(--ok-soft);color:var(--ok);border-color:#bfe3d0}
+.cell.warn{background:var(--warn-soft);color:var(--warn);border-color:#ecdcb8}
+.cell:hover{outline:2px solid var(--blue-soft)}
+/* 站点卡片 */
+.pc{border:1px solid var(--line);border-radius:10px;margin-bottom:16px;background:var(--panel);overflow:hidden}
+.pch{display:flex;align-items:center;gap:10px;padding:12px 16px;background:#fbfcfd;border-bottom:1px solid var(--line)}
+.pch input{font-size:16px;font-weight:600;border:none;padding:0;background:transparent}
+.pch input:focus{outline:none}
+.pcb{padding:14px 16px}
+.steps{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));margin:12px 0}
+.steps .s{border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+.steps .s label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:3px}
+pre.code{background:var(--code);color:var(--code-ink);padding:12px;border-radius:8px;overflow:auto;font:12.5px/1.6 var(--mono);margin:8px 0 0}
+textarea.code{background:var(--code);color:var(--code-ink);font:12.5px/1.6 var(--mono);border-color:#1c2740;min-height:220px}
+details>summary{cursor:pointer;font-size:13px;color:var(--blue);margin-top:12px}
+.logtable{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+.logtable th{font-size:11.5px;color:var(--muted);font-weight:500;text-align:left;padding:4px 6px}
+.logtable td{padding:3px 6px;border-top:1px solid var(--line)}
+.logtable input{border-color:transparent;background:transparent;padding:4px 6px}
+.logtable input:hover{border-color:var(--line);background:#fff}
+.logtable input:focus{background:#fff;border-color:var(--blue)}
+.steptable{width:100%;border-collapse:collapse;font-size:13px}
+.steptable th{font-size:11.5px;color:var(--muted);font-weight:500;text-align:left;padding:4px 6px}
+.steptable td{padding:4px 6px;border-top:1px solid var(--line);vertical-align:top}
+.steptable textarea{min-height:40px;font-size:13px;line-height:1.5;border-color:transparent;background:transparent;padding:4px 6px}
+.steptable textarea:hover{border-color:var(--line);background:#fff}
+.steptable textarea:focus{background:#fff;border-color:var(--blue)}
+@media (max-width:760px){.wrap{padding:12px 12px 60px}.mname{width:120px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>验证码学习台</h1>
+    <span class="sub">方格里点一下就切换状态 · ⬜ 未做 → ✅ 完成 → ⚠️ 有问题</span>
+    <span class="right"><button onclick="exportData()">导出备份</button><button onclick="importData()">导入</button></span>
+  </div>
+  <div class="card" id="matrix"></div>
+  <div id="projects"></div>
+  <div class="row" style="margin:0 0 14px"><button class="primary" onclick="addProject()">＋ 新建站点</button></div>
+  <div class="card">
+    <h2>六步是什么意思</h2>
+    <p class="hint" style="margin:0">① 认出这是哪种验证码 · ② 找到 sitekey 和接口 · ③ 买到 token · ④ 把 token 交出去 · ⑤ 服务端真的接受 · ⑥ 失败时能定位。第 ⑤ 步是 ✅ 才算这个站过关；前四步做通但第五步没绿，等于没学会。</p>
+  </div>
+</div>
+<script>
+/* 每个项目存的是可以直接跑的完整脚本：前 21 行（call / solve / ua）大家一样 */
+const SHARED_CODE = [
+'import os, time, requests',
+'API = "https://api.yescaptcha.com"',
+'CLIENT_KEY = os.environ["YESCAPTCHA_CLIENT_KEY"]   # 密钥只放环境变量',
+'',
+'def call(method, payload):',
+'    r = requests.post(f"{API}/{method}", json={"clientKey": CLIENT_KEY, **payload}, timeout=30)',
+'    d = r.json()',
+'    if d.get("errorId"):',
+'        raise RuntimeError(f\'{d.get("errorCode")}: {d.get("errorDescription")}\')',
+'    return d',
+'',
+'def solve(task):',
+'    tid = call("createTask", {"task": task})["taskId"]',
+'    for _ in range(36):                  # 36 × 5 秒 ≈ 3 分钟上限',
+'        time.sleep(5)',
+'        d = call("getTaskResult", {"taskId": tid})',
+'        if d.get("status") == "ready":',
+'            return d["solution"]',
+'    raise TimeoutError(tid)',
+'',
+'ua = requests.get(f"{API}/useragent", timeout=15).text.strip()   # 免费接口，拿官方 UA'
+].join('\n');
+
+const full = body => SHARED_CODE + '\n\n' + body;
+
+const CODE_STEAM = full([
+'# ============ 以下：把 token 交给 Steam ============',
+'import re',
+'',
+'JOIN = "https://store.steampowered.com/join/"',
+'EMAIL = "you@example.com"        # 换成你自己的邮箱',
+'',
+'# 同一个 Session 走完全程：gid、token、cookie 必须属于同一会话',
+'s = requests.Session()',
+'s.headers.update({"User-Agent": ua, "Accept-Language": "zh-CN,zh;q=0.9"})',
+'',
+'# 打开注册页，拿 cookie 并抠出 init_id',
+'page = s.get(JOIN, timeout=30).text',
+'init_id = re.search(r\'id="init_id"\\s+value="([^"]*)"\', page).group(1)',
+'',
+'# 问 Steam 要本次的 gid 和 sitekey —— 它们由接口下发，不在 HTML 里',
+'cap = s.post(JOIN + "refreshcaptcha/", data={"count": 1, "hcaptcha": 1},',
+'             headers={"X-Requested-With": "XMLHttpRequest", "Referer": JOIN}).json()',
+'print("Steam 本次下发:", cap)',
+'if cap.get("type") != 3:              # 1=图片码 2=reCAPTCHA 3=hCaptcha',
+'    raise SystemExit("这次不是 hCaptcha")',
+'',
+'# 用本次下发的 sitekey 买 token —— 不要用写死的旧值',
+'solution = solve({"type": "HCaptchaTaskProxyless",',
+'                  "websiteURL": JOIN,',
+'                  "websiteKey": cap["sitekey"],',
+'                  "userAgent": ua})',
+'',
+'# 提交时的 UA 用结果里返回的那个',
+'s.headers["User-Agent"] = solution.get("userAgent", ua)',
+'',
+'# 字段名是 captcha_text，必须配 captchagid（= gid）',
+'r = s.post(JOIN + "ajaxverifyemail", data={',
+'    "email": EMAIL,',
+'    "captchagid": cap["gid"],',
+'    "captcha_text": solution["gRecaptchaResponse"],',
+'    "elang": 0, "init_id": init_id, "guest": 0,',
+'}, headers={"X-Requested-With": "XMLHttpRequest", "Referer": JOIN}, timeout=30)',
+'print("Steam 返回:", r.text)          # 期望 {"success":1}；实际拿到 101'
+].join('\n'));
+
+const CODE_V2 = full([
+'# ============ 以下：把 token 交给 Google 演示页 ============',
+'SUBMIT_URL = "https://www.google.com/recaptcha/api2/demo"',
+'',
+'solution = solve({"type": "NoCaptchaTaskProxyless",',
+'                  "websiteURL": SUBMIT_URL,          # 必须和提交地址同域',
+'                  "websiteKey": "6Le-wvkSAAAAAPBMRTvw0Q4Muexq9bi0DJwx_mJ-"})',
+'',
+'r = requests.post(SUBMIT_URL, data={        # 传统 HTML 表单，用 data= 而不是 json=',
+'    "g-recaptcha-response": solution["gRecaptchaResponse"],',
+'    "firstname": "test", "lastname": "test",',
+'    "email": "test@example.com", "color": "red"}, timeout=30)',
+'',
+'print("HTTP:", r.status_code)               # 200 只代表请求发出去了',
+'print("验证通过:", "Success" in r.text)      # 真正要看的这一行'
+].join('\n'));
+
+const CODE_NET = full([
+'# ============ 同 v2 演示页，只换镜像域名 ============',
+'SUBMIT_URL = "https://www.recaptcha.net/recaptcha/api2/demo"',
+'',
+'solution = solve({"type": "NoCaptchaTaskProxyless",',
+'                  "websiteURL": SUBMIT_URL,',
+'                  "websiteKey": "6Le-wvkSAAAAAPBMRTvw0Q4Muexq9bi0DJwx_mJ-"})',
+'',
+'r = requests.post(SUBMIT_URL, data={',
+'    "g-recaptcha-response": solution["gRecaptchaResponse"],',
+'    "firstname": "test", "lastname": "test",',
+'    "email": "test@example.com", "color": "red"}, timeout=30)',
+'',
+'print("HTTP:", r.status_code)',
+'print("验证通过:", "Success" in r.text)'
+].join('\n'));
+
+const CODE_EPIC = full([
+'# ============ 以下：把 token 交给 Epic ============',
+'import urllib.parse          # CSRF cookie 是 URL 编码的，要解码',
+'',
+'SITE = "https://www.epicgames.com/id/login"',
+'LOGIN_API = "https://www.epicgames.com/id/api/login"',
+'EMAIL = "you@example.com"',
+'PASSWORD = os.environ.get("EPIC_PASSWORD", "")    # 密码别写进代码',
+'',
+'solution = solve({"type": "HCaptchaTaskProxyless",',
+'                  "websiteURL": SITE,',
+'                  "websiteKey": "5928de2d-2800-4c58-be91-060e5a6aa117",',
+'                  "userAgent": ua,',
+'                  "isInvisible": True})     # 页面没有勾选框 → 隐形，必须声明',
+'',
+'# 第一道门是 Cloudflare：拿不到 XSRF-TOKEN，token 交了也到不了',
+'s = requests.Session()',
+'s.headers.update({"User-Agent": ua, "Content-Type": "application/json",',
+'                  "Referer": SITE, "Origin": "https://www.epicgames.com"})',
+'r = s.get(SITE, timeout=30)',
+'print("GET /id/login ->", r.status_code)',
+'print("cookies:", list(s.cookies.keys()))',
+'if not s.cookies.get("XSRF-TOKEN"):',
+'    raise SystemExit("被 Cloudflare 挡了，先看状态码是不是 403")',
+'s.headers["X-XSRF-TOKEN"] = urllib.parse.unquote(s.cookies["XSRF-TOKEN"])',
+'',
+'s.headers["User-Agent"] = solution["userAgent"]      # 提交用返回值里的 UA',
+'payload = {"email": EMAIL, "password": PASSWORD,',
+'           "h-captcha-response": solution["gRecaptchaResponse"]}',
+'if solution.get("respKey"):                          # 返回了 respKey 就一起交',
+'    payload["respKey"] = solution["respKey"]',
+'',
+'r = s.post(LOGIN_API, json=payload, timeout=30)      # JSON，不是 data=',
+'print("POST /id/api/login ->", r.status_code)',
+'print(r.text[:800])'
+].join('\n'));
+
+const CODE_TURNSTILE = full([
+'# ============ 以下：Turnstile ============',
+'solution = solve({"type": "TurnstileTaskProxyless",          # 25 points',
+'                  "websiteURL": "https://dash.cloudflare.com/login",',
+'                  "websiteKey": "0x4AAAAAAAJel0iaAR3mgkjp"})  # 0x 开头 = Turnstile',
+'',
+'print("token:", solution["token"])        # ← 字段名不是 gRecaptchaResponse',
+'print("userAgent:", solution["userAgent"])',
+'',
+'# 提交地址和字段名还没抓包确认，确认后补在这里：',
+'# r = requests.post(SUBMIT_URL, data={"cf-turnstile-response": solution["token"]},',
+'#                   headers={"User-Agent": solution["userAgent"]}, timeout=30)'
+].join('\n'));
+
+const CODE_V3 = full([
+'# ============ 以下：reCAPTCHA v3 ============',
+'# 先找出 sitekey 和 action：在那个页面按 F12 打开控制台，粘下面这段，回车',
+'#   function findRecaptchaClients(){',
+'#     if(typeof ___grecaptcha_cfg === "undefined") return [];',
+'#     return Object.entries(___grecaptcha_cfg.clients).map(([cid,c])=>{',
+'#       const out={}; const walk=(o,p)=>{ for(const k in o){ const v=o[k];',
+'#         if(k==="sitekey") out.sitekey=v; if(k==="action") out.action=v;',
+'#         if(v&&typeof v==="object") walk(v,p+"."+k);} }; walk(c,""); return out; });',
+'#   }',
+'#   console.table(findRecaptchaClients());',
+'',
+'SITE = "https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php"',
+'solution = solve({"type": "RecaptchaV3TaskProxyless",        # 20 points',
+'                  "websiteURL": SITE,',
+'                  "websiteKey": "6LdKlZEpAAAAAAOQjzC2v_d36tWxCl6dWsozdSy9",',
+'                  "pageAction": "homepage",     # 页面 execute() 里的 action，不确定就先不写',
+'                  "minScore": 0.7})             # 分数低于这个重试',
+'',
+'token = solution["gRecaptchaResponse"]',
+'print("token:", token)',
+'print("userAgent:", solution["userAgent"])   # 提交时用这个 UA',
+'',
+'# ---- 交 token 的两种方式（v3 没有提交按钮，看站点怎么用这个 token）----',
+'# 方式一 · 页面里：F12 控制台执行，再看页面显示不显示 score',
+'#   document.querySelector("input[name=\'g-recaptcha-response\']").value = "这里贴 token"',
+'#   然后点页面上的提交',
+'#',
+'# 方式二 · 接口：token 当普通参数 POST（字段名以抓包为准）',
+'# r = requests.post("https://目标接口", json={"g-recaptcha-response": token},',
+'#                   headers={"User-Agent": solution["userAgent"]}, timeout=30)'
+].join('\n'));
+
+const CODE_CF = full([
+'# ============ 以下：Cloudflare 5 秒盾 ============',
+'# 整页 challenge，不需要 sitekey，只要目标页地址',
+'solution = solve({"type": "CloudFlareTaskProxyless",        # 25 points',
+'                  "websiteURL": "https://被盾挡住的页面"})',
+'',
+'print("token:", solution["token"])            # 字段名是 token',
+'print("userAgent:", solution["userAgent"])',
+'',
+'# 提交：把它当成普通 cookie / 表单值交给目标站，字段名以抓包为准',
+'#   r = requests.get(SITE, headers={"User-Agent": solution["userAgent"],',
+'#                                  "Cookie": "cf_clearance=" + solution["token"]})'
+].join('\n'));
+
+
+function seed(){
+  /* steps = [{st:'✅|⚠️|⬜', how:'具体怎么做'}]，六步的顺序固定 */
+  const P = (o) => Object.assign({id:uid(), note:'', code:'', date:'', steps:STEPS.map(()=>({st:'⬜', how:''}))}, o);
+  const S = (a) => a.map(x=>typeof x==='string' ? {st:x, how:''} : x);
+  const d = {
+    projects: [
+      P({name:'Steam', url:'https://store.steampowered.com/join/', captcha:'hCaptcha',
+         sitekey:'由 refreshcaptcha 接口下发（type=3）', taskType:'HCaptchaTaskProxyless',
+         submitField:'captcha_text + captchagid', result:'101 未被接受', code:CODE_STEAM, date:'2026-12-01',
+         steps:S([
+           {st:'✅', how:'F12 → Network → 筛 refreshcaptcha，返回 type=3 就是 hCaptcha（1=图片码 2=reCAPTCHA）'},
+           {st:'✅', how:'同一个响应里取 sitekey 和 gid；init_id 从 /join/ 的 HTML 里正则抠'},
+           {st:'✅', how:'用本次下发的 sitekey 调 createTask，30 points/次'},
+           {st:'⚠️', how:'POST /join/ajaxverifyemail，captcha_text=token，captchagid=gid，必须同一个 Session'},
+           {st:'⬜', how:'判据：返回 {"success":1}。拿到 101 就是 token 没被接受'},
+           {st:'✅', how:'101 → 先排除 UA 和会话，再试 HCaptchaTask + 自有代理让解票和提交同 IP'}
+         ]),
+         note:'sitekey 不在 HTML 里，由接口按会话下发，必须用本次那一个买 token。101 = token 签出来了但 Steam 不认，怀疑解票 IP 与提交 IP 不一致。'}),
+
+      P({name:'Google reCAPTCHA v2 demo', url:'https://www.google.com/recaptcha/api2/demo', captcha:'reCAPTCHA v2',
+         sitekey:'6Le-wvkSAAAAAPBMRTvw0Q4Muexq9bi0DJwx_mJ-', taskType:'NoCaptchaTaskProxyless',
+         submitField:'g-recaptcha-response（表单）', result:'通过', code:CODE_V2, date:'2026-12-05',
+         steps:S([
+           {st:'✅', how:'页面上有 I am not a robot 勾选框 → v2'},
+           {st:'✅', how:'view-source 搜 data-sitekey，或 F12 搜 6L 开头的字符串'},
+           {st:'✅', how:'NoCaptchaTaskProxyless；websiteURL 必须和提交地址同域'},
+           {st:'✅', how:'传统 HTML 表单，用 data= 提交，字段名 g-recaptcha-response'},
+           {st:'✅', how:'判据：返回页面里出现 Success / 验证成功，不是看状态码 200'},
+           {st:'✅', how:'失败先查两件事：域名是否和 websiteURL 一致、字段名是否抄对'}
+         ]),
+         note:'第一个「服务端真的接受」的案例。两个关键：提交地址必须和 websiteURL 同域；字段名必须和页面 textarea 的 name 一致。'}),
+
+      P({name:'recaptcha.net demo（备用镜像）', url:'https://www.recaptcha.net/recaptcha/api2/demo', captcha:'reCAPTCHA v2',
+         sitekey:'6Le-wvkSAAAAAPBMRTvw0Q4Muexq9bi0DJwx_mJ-', taskType:'NoCaptchaTaskProxyless',
+         submitField:'g-recaptcha-response（表单）', result:'通过', code:CODE_NET, date:'2026-12-05',
+         steps:S([
+           {st:'✅', how:'同 Google demo，只是域名换成 recaptcha.net'},
+           {st:'✅', how:'sitekey 完全相同'},
+           {st:'✅', how:'任务类型相同'},
+           {st:'✅', how:'代码只改 SUBMIT_URL 一处'},
+           {st:'✅', how:'判据同 demo 页'},
+           {st:'✅', how:'google.com 打不开时用这个镜像，其余不变'}
+         ]),
+         note:'Google 官方国内镜像，sitekey 完全相同。'}),
+
+      P({name:'Epic Games', url:'https://www.epicgames.com/id/login', captcha:'hCaptcha（隐形）',
+         sitekey:'5928de2d-2800-4c58-be91-060e5a6aa117', taskType:'HCaptchaTaskProxyless + isInvisible',
+         submitField:'h-captcha-response（JSON）', result:'卡在 Cloudflare 403', code:CODE_EPIC, date:'2026-12-06',
+         steps:S([
+           {st:'✅', how:'页面没有勾选框；iframe 的 src 里带 frame=checkbox-invisible'},
+           {st:'✅', how:'sitekey 从 iframe src 或 Network 里搜；登录接口是 /id/api/login'},
+           {st:'✅', how:'隐形验证码必须加 isInvisible: true'},
+           {st:'⬜', how:'先 GET /id/login 拿 XSRF-TOKEN → 放进 X-XSRF-TOKEN 头；再 POST JSON'},
+           {st:'⬜', how:'判据：200 + sid。现在 403，连第一道门都没过'},
+           {st:'✅', how:'403 且 cookies 只有 __cf_bm → TLS 指纹被拦，用 curl_cffi impersonate 再试'}
+         ]),
+         note:'三道门：Cloudflare → CSRF → hCaptcha。第一道没过时买 token 是白花。'}),
+
+      P({name:'Cloudflare Turnstile', url:'https://dash.cloudflare.com/login', captcha:'Turnstile',
+         sitekey:'0x4AAAAAAAJel0iaAR3mgkjp', taskType:'TurnstileTaskProxyless',
+         submitField:'待抓包确认', result:'token 已拿到，提交未验证', code:CODE_TURNSTILE, date:'2026-12-06',
+         steps:S([
+           {st:'✅', how:'页面右下角有 Cloudflare 徽标、无勾选框'},
+           {st:'✅', how:'sitekey 以 0x 开头；搜 cf-turnstile 或 data-sitekey'},
+           {st:'✅', how:'TurnstileTaskProxyless，25 points；返回字段是 token 不是 gRecaptchaResponse'},
+           {st:'⬜', how:'抓登录表单的 POST，字段名一般是 cf-turnstile-response'},
+           {st:'⬜', how:'判据：登录成功跳转，或没有 captcha 相关错误'},
+           {st:'⬜', how:'待补'}
+         ]),
+         note:'与 hCaptcha 最大的差别：返回的 token 字段叫 token。'}),
+
+      P({name:'reCAPTCHA v3', url:'https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php', captcha:'reCAPTCHA v3',
+         sitekey:'6LdKlZEpAAAAAAOQjzC2v_d36tWxCl6dWsozdSy9', taskType:'RecaptchaV3TaskProxyless',
+         submitField:'g-recaptcha-response（页面隐藏域）', result:'token 拿到，提交未验证', code:CODE_V3, date:'2026-12-07',
+         steps:S([
+           {st:'✅', how:'页面没有任何勾选框；控制台跑 findRecaptchaClients() 能列出 render= 的 key 就说明是 v3'},
+           {st:'✅', how:'sitekey 在 console 输出的 sitekey 列；action 在 grecaptcha.execute(key,{action:"xxx"}) 里'},
+           {st:'✅', how:'RecaptchaV3TaskProxyless，20 points；可带 pageAction 和 minScore'},
+           {st:'⬜', how:'v3 没有提交按钮：要么在控制台把 token 写进 g-recaptcha-response，要么走接口参数'},
+           {st:'⬜', how:'判据不是"通过/不通过"，而是页面显示出 score，或接口返回里没有 captcha 错误'},
+           {st:'⬜', how:'score 太低（<0.5）换个 minScore 重试；v3 失败没有提示，只能靠分数判断'}
+         ]),
+         note:'v3 和 v2 最大的区别：没有交互，token 是一串分数凭证。判断"成功"的方式变了——不是看提示，而是看 score 和接口有没有 captcha 错误。'}),
+
+      P({name:'Cloudflare 5 秒盾', url:'https://（被盾挡住的页面）', captcha:'Cloudflare Challenge',
+         sitekey:'不需要 sitekey', taskType:'CloudFlareTaskProxyless',
+         submitField:'cf_clearance / 表单值（待确认）', result:'token 拿到，提交未验证', code:CODE_CF, date:'2026-12-06',
+         steps:S([
+           {st:'✅', how:'整页跳转到 Just a moment...，不是页面里的一个小部件'},
+           {st:'✅', how:'这类任务不要 sitekey，只要 websiteURL'},
+           {st:'✅', how:'CloudFlareTaskProxyless，25 points；字段名是 token'},
+           {st:'⬜', how:'抓一次真实请求，看网站在哪一步校验它'},
+           {st:'⬜', how:'判据：拿到正常页面内容，而不是 challenge 页'},
+           {st:'⚠️', how:'自己用 requests 打会被 TLS 指纹拦，curl_cffi impersonate 是已知解法'}
+         ]),
+         note:'5 秒盾和 Turnstile 是两回事：Turnstile 是页面里的组件，5 秒盾是整页拦截。'}),
+    ],
+    logs: [
+      {id:uid(), date:'2026-12-01', site:'Steam', what:'跑通 solve，拿到第一张 P1_ token', result:'成功'},
+      {id:uid(), date:'2026-12-02', site:'Steam', what:'join 全流程提交，返回 success:101', result:'失败'},
+      {id:uid(), date:'2026-12-05', site:'Google reCAPTCHA v2 demo', what:'token 填进 textarea 提交，页面提示验证成功', result:'通过'},
+      {id:uid(), date:'2026-12-05', site:'recaptcha.net demo（备用镜像）', what:'换镜像域名重跑，同样通过', result:'通过'},
+      {id:uid(), date:'2026-12-06', site:'Cloudflare Turnstile', what:'dash.cloudflare.com 取到 token', result:'成功'},
+      {id:uid(), date:'2026-12-06', site:'Epic Games', what:'GET /id/login 403，卡在 Cloudflare', result:'失败'},
+      {id:uid(), date:'2026-12-07', site:'reCAPTCHA v3', what:'findRecaptchaClients 拿到 key 与 action', result:'成功'},
+      {id:uid(), date:'2026-12-07', site:'reCAPTCHA v3', what:'RecaptchaV3TaskProxyless 买到 token，提交方式待定', result:'待验证'},
+      {id:uid(), date:'2026-12-06', site:'Cloudflare 5 秒盾', what:'cloudflare.py 跑通，拿到 token', result:'成功'}
+    ]
+  };
+  d.logs.forEach(l=>{
+    const p = d.projects.find(x=>x.name === l.site);
+    if(p) l.pid = p.id;
+  });
+  return d;
+}
+
+/* ============================================================
+   状态与工具
+   ============================================================ */
+const KEY = 'yc-lab-v5';
+const STEPS = ['认类型','找参数','买 token','交 token','被接受','排查'];
+const CYCLE = ['⬜','✅','⚠️'];
+
+/* 工具函数要先于 load() 定义：seed() 里要用 uid()，顺序反了会 TDZ 报错 */
+const uid = () => Math.random().toString(36).slice(2,9);
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today = () => new Date().toISOString().slice(0,10);
+const done = p => p.steps.filter(s=>s.st==='✅').length;
+const accepted = p => p.steps[4] && p.steps[4].st==='✅';
+function norm(p){                    /* 兼容旧格式：steps 是字符串数组 */
+  p.steps = (p.steps||[]).map((s,i)=> typeof s==='string' ? {st:s, how:''} : s);
+  while(p.steps.length < STEPS.length) p.steps.push({st:'⬜', how:''});
+  return p;
+}
+function toast(m){
+  const d = document.createElement('div');
+  d.textContent = m;
+  d.style.cssText='position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#111826;color:#fff;padding:8px 15px;border-radius:8px;font-size:13px;z-index:99';
+  document.body.appendChild(d); setTimeout(()=>d.remove(),1400);
+}
+
+function load(){
+  try{
+    const raw = localStorage.getItem(KEY);
+    if(!raw) return seed();
+    const d = Object.assign(seed(), JSON.parse(raw));
+    d.projects.forEach(norm);
+    d.logs.forEach(l=>{
+      if(!l.pid){ const p = d.projects.find(x=>x.name === l.site); if(p) l.pid = p.id }
+    });
+    return d;
+  }catch(e){ return seed() }
+}
+function save(){
+  clearTimeout(timer);
+  timer = setTimeout(()=>{ try{ localStorage.setItem(KEY, JSON.stringify(db)) }catch(e){ toast('保存失败') } }, 250);
+}
+let db = load(), timer = null, scrollTo = null;
+
+/* ============================================================
+   渲染
+   ============================================================ */
+function render(){
+  document.getElementById('matrix').innerHTML = matrixHtml();
+  document.getElementById('projects').innerHTML = db.projects.map(cardHtml).join('') + orphanLogsHtml();
+  if(scrollTo){ const el=document.getElementById('c-'+scrollTo); if(el) el.scrollIntoView({block:'start'}); scrollTo=null }
+}
+
+function matrixHtml(){
+  return `<h2>进度总览 · 点方格切换 ⬜ → ✅ → ⚠️</h2>
+  ${db.projects.map(p=>`
+    <div class="mrow">
+      <a class="mname" href="#c-${p.id}" onclick="jump('${p.id}');return false">${esc(p.name)}</a>
+      <span class="cells">${p.steps.map((s,i)=>
+        `<span class="cell ${s.st==='✅'?'ok':s.st==='⚠️'?'warn':''}" title="${STEPS[i]}" onclick="cycle('${p.id}',${i})">${i+1}</span>`).join('')}</span>
+      <span class="hint" style="width:44px;text-align:right">${done(p)}/6</span>
+    </div>`).join('')}
+  <div class="hint" style="margin-top:8px">第 5 格 = 服务端真的接受。现在只有 demo 页是绿的。</div>`;
+}
+
+function cardHtml(p){
+  return `<div class="pc" id="c-${p.id}">
+    <div class="pch">
+      <input data-p="${p.id}" data-k="name" value="${esc(p.name)}">
+      ${badge(p)}
+      <span style="margin-left:auto"></span>
+      <button onclick="copyCode('${p.id}')">复制代码</button>
+      <button class="danger" onclick="delProject('${p.id}')">删除</button>
+    </div>
+    <div class="pcb">
+      <div class="fields">
+        ${fld(p,'url','地址')}${fld(p,'captcha','验证码')}
+        ${fld(p,'sitekey','sitekey / 参数')}${fld(p,'taskType','任务类型')}
+        ${fld(p,'submitField','提交字段')}${fld(p,'result','最近结果')}
+      </div>
+
+      <h2 style="margin-top:18px">实施步骤</h2>
+      <table class="steptable">
+        <tr><th style="width:26px"></th><th style="width:92px">步骤</th><th style="width:78px">状态</th><th>具体怎么做 / 怎么判断</th></tr>
+        ${p.steps.map((s,i)=>`<tr>
+          <td class="hint">${i+1}</td>
+          <td style="font-size:13px">${STEPS[i]}</td>
+          <td><select data-p="${p.id}" data-step="${i}" onchange="setStep('${p.id}',${i},this.value)">
+            ${['✅','⚠️','⬜'].map(m=>`<option ${m===s.st?'selected':''}>${m}</option>`).join('')}
+          </select></td>
+          <td><textarea data-p="${p.id}" data-step-how="${i}" placeholder="写清楚：在哪看、点哪里、返回什么算过">${esc(s.how)}</textarea></td>
+        </tr>`).join('')}
+      </table>
+
+      <h2 style="margin-top:18px">完整代码 <span class="hint">（${p.code.split('\n').length} 行 · 直接复制就能跑）</span></h2>
+      <p class="hint" style="margin:0 0 6px">运行前：<span class="mono">export YESCAPTCHA_CLIENT_KEY=你的key</span>，存成 .py 后 <span class="mono">python3 文件名.py</span></p>
+      <textarea class="code" data-p="${p.id}" data-k="code">${esc(p.code)}</textarea>
+
+      <label class="f" style="margin-top:14px">分析记录</label>
+      <textarea data-p="${p.id}" data-k="note" placeholder="为什么这么做、卡在哪、下次怎么排">${esc(p.note)}</textarea>
+
+      ${logBlock(p)}
+    </div>
+  </div>`;
+}
+
+function logBlock(p){
+  const rows = db.logs.filter(l=>l.pid===p.id).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  return `<h2 style="margin-top:18px">记录</h2>
+  <table class="logtable">
+    <tr><th style="width:130px">日期</th><th>做了什么</th><th style="width:90px">结果</th><th style="width:36px"></th></tr>
+    ${rows.map(l=>`<tr>
+      <td><input class="mono" type="date" data-log="${l.id}" data-k="date" value="${esc(l.date)}"></td>
+      <td><input type="text" data-log="${l.id}" data-k="what" value="${esc(l.what)}" placeholder="例如：提交后返回 101"></td>
+      <td><input type="text" data-log="${l.id}" data-k="result" value="${esc(l.result)}"></td>
+      <td><button class="danger" style="padding:2px 7px" onclick="rmLog('${l.id}','${p.id}')">删</button></td>
+    </tr>`).join('')||'<tr><td colspan="4" class="hint">还没有记录</td></tr>'}
+  </table>
+  <button style="margin-top:8px" onclick="addLog('${p.id}')">＋ 记一笔</button>`;
+}
+
+function orphanLogsHtml(){
+  const rows = db.logs.filter(l=>!l.pid).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  if(!rows.length) return '';
+  return `<div class="card"><h2>未归类记录</h2>
+    <table class="logtable">
+      ${rows.map(l=>`<tr>
+        <td style="width:130px"><input class="mono" type="date" data-log="${l.id}" data-k="date" value="${esc(l.date)}"></td>
+        <td><input type="text" data-log="${l.id}" data-k="site" value="${esc(l.site)}"></td>
+        <td><input type="text" data-log="${l.id}" data-k="what" value="${esc(l.what)}"></td>
+        <td style="width:80px"><input type="text" data-log="${l.id}" data-k="result" value="${esc(l.result)}"></td>
+        <td><button class="danger" style="padding:2px 7px" onclick="rmLog('${l.id}')">删</button></td>
+      </tr>`).join('')}
+    </table></div>`;
+}
+
+function fld(p,k,label){
+  return `<div><label class="f">${label}</label><input type="text" data-p="${p.id}" data-k="${k}" value="${esc(p[k])}"></div>`;
+}
+function badge(p){
+  if(accepted(p)) return '<span class="b ok">已验证通过</span>';
+  if(p.steps.some(s=>s.st==='⚠️')) return '<span class="b warn">'+esc(p.result)+'</span>';
+  return '<span class="b mute">'+esc(p.result||'未验证')+'</span>';
+}
+
+/* ============================================================
+   操作
+   ============================================================ */
+function cycle(id,i){
+  const p = db.projects.find(x=>x.id===id);
+  const k = CYCLE.indexOf(p.steps[i].st);
+  p.steps[i].st = CYCLE[(k+1) % CYCLE.length];
+  save(); render();
+}
+function setStep(id,i,v){ db.projects.find(x=>x.id===id).steps[i].st=v; save(); render(); }
+function jump(id){ scrollTo=id; render() }
+function addLog(pid){
+  db.logs.push({id:uid(), pid, date:today(), site:'', what:'', result:''});
+  save(); scrollTo=pid; render();
+}
+function rmLog(id,pid){ db.logs = db.logs.filter(l=>l.id!==id); save(); scrollTo=pid||null; render(); }
+function delProject(id){
+  if(!confirm('删除这个站点和它的记录？')) return;
+  db.projects = db.projects.filter(x=>x.id!==id);
+  db.logs = db.logs.filter(l=>l.pid!==id);
+  save(); render();
+}
+function addProject(){
+  const name = prompt('站点名称：','') || '未命名';
+  db.projects.push({id:uid(), name, url:'', captcha:'', sitekey:'', taskType:'', submitField:'',
+                    result:'', note:'', code:'', date:today(), steps:STEPS.map(()=>({st:'⬜', how:''}))});
+  save(); render();
+}
+function copyCode(id){
+  const p = db.projects.find(x=>x.id===id);
+  navigator.clipboard.writeText(p.code||'').then(()=>toast('已复制'),()=>toast('复制失败'));
+}
+
+/* 输入就地保存，不重绘（重绘会丢焦点） */
+document.addEventListener('input', e=>{
+  const el = e.target;
+  if(el.dataset.log){
+    const row = db.logs.find(l=>l.id===el.dataset.log);
+    if(row){ row[el.dataset.k] = el.value; save() }
+    return;
+  }
+  if(el.dataset.stepHow !== undefined && el.dataset.p){
+    const p = db.projects.find(x=>x.id===el.dataset.p);
+    if(p){ p.steps[Number(el.dataset.stepHow)].how = el.value; save() }
+    return;
+  }
+  if(el.dataset.p && el.dataset.k){
+    const p = db.projects.find(x=>x.id===el.dataset.p);
+    if(p){ p[el.dataset.k] = el.value; save() }
+  }
+});
+
+function exportData(){
+  const blob = new Blob([JSON.stringify(db,null,2)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'captcha-lab-'+today()+'.json';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 3000);
+}
+function importData(){
+  const inp = document.createElement('input');
+  inp.type='file'; inp.accept='application/json';
+  inp.onchange = ()=>{
+    const f = inp.files[0]; if(!f) return;
+    const r = new FileReader();
+    r.onload = ()=>{
+      try{
+        const d = JSON.parse(r.result);
+        if(!confirm('会覆盖当前全部内容，确定？')) return;
+        db = Object.assign(seed(), d); db.projects.forEach(norm); save(); render(); toast('已导入');
+      }catch(e){ alert('文件格式不对') }
+    };
+    r.readAsText(f);
+  };
+  inp.click();
+}
+
+window.cycle=cycle; window.setStep=setStep; window.jump=jump;
+window.addLog=addLog; window.rmLog=rmLog; window.delProject=delProject;
+window.copyCode=copyCode; window.exportData=exportData; window.importData=importData;
+window.addProject=addProject;
+
+render();
+</script>
+</body>
+</html>
