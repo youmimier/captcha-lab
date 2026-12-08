@@ -70,6 +70,13 @@ details>summary{cursor:pointer;font-size:13px;color:var(--blue);margin-top:12px}
 .steptable textarea{min-height:40px;font-size:13px;line-height:1.5;border-color:transparent;background:transparent;padding:4px 6px}
 .steptable textarea:hover{border-color:var(--line);background:#fff}
 .steptable textarea:focus{background:#fff;border-color:var(--blue)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tabs button{font-size:13.5px;padding:7px 14px}
+.tabs button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.item{border:1px solid var(--line);border-radius:9px;padding:12px;margin-bottom:10px;background:#fcfdfe}
+.cmptable{width:100%;border-collapse:collapse;font-size:13px;min-width:520px}
+.cmptable th,.cmptable td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+.cmptable th{background:#fbfcfd;font-weight:500;font-size:12.5px}
 @media (max-width:760px){.wrap{padding:12px 12px 60px}.mname{width:120px}}
 </style>
 </head>
@@ -80,13 +87,8 @@ details>summary{cursor:pointer;font-size:13px;color:var(--blue);margin-top:12px}
     <span class="sub">方格里点一下就切换状态 · ⬜ 未做 → ✅ 完成 → ⚠️ 有问题</span>
     <span class="right"><button onclick="exportData()">导出备份</button><button onclick="importData()">导入</button></span>
   </div>
-  <div class="card" id="matrix"></div>
-  <div id="projects"></div>
-  <div class="row" style="margin:0 0 14px"><button class="primary" onclick="addProject()">＋ 新建站点</button></div>
-  <div class="card">
-    <h2>六步是什么意思</h2>
-    <p class="hint" style="margin:0">① 认出这是哪种验证码 · ② 找到 sitekey 和接口 · ③ 买到 token · ④ 把 token 交出去 · ⑤ 服务端真的接受 · ⑥ 失败时能定位。第 ⑤ 步是 ✅ 才算这个站过关；前四步做通但第五步没绿，等于没学会。</p>
-  </div>
+  <div class="tabs" id="tabs"></div>
+  <div id="view"></div>
 </div>
 <script>
 /* 每个项目存的是可以直接跑的完整脚本：前 21 行（call / solve / ua）大家一样 */
@@ -403,25 +405,87 @@ function seed(){
     const p = d.projects.find(x=>x.name === l.site);
     if(p) l.pid = p.id;
   });
+
+  /* ---- 共同知识 / 参数字典 / 知识关联 ---- */
+  d.concepts = [
+    {id:uid(), name:'sitekey', sites:'Steam, Google reCAPTCHA v2 demo, Epic Games, Cloudflare Turnstile', params:'websiteKey',
+     desc:'站点的公钥，告诉平台"这是哪个站的验证码"。同一家厂商、不同站点，sitekey 完全不同。'},
+    {id:uid(), name:'token', sites:'全部', params:'gRecaptchaResponse, token',
+     desc:'一次性凭证，约 120 秒有效。拿到后必须尽快提交，且只能用一次；失败就得重新买。'},
+    {id:uid(), name:'userAgent 绑定', sites:'Steam, Epic Games, Cloudflare Turnstile', params:'userAgent',
+     desc:'取 token 时用的 UA，提交时必须一致。文档原话：even if it differs from the one you sent。'},
+    {id:uid(), name:'隐形验证码', sites:'Epic Games', params:'isInvisible',
+     desc:'页面上没有勾选框，点提交后才在后台执行。任务参数必须显式声明 isInvisible: true。'},
+    {id:uid(), name:'提交字段名', sites:'Steam, Google reCAPTCHA v2 demo, Epic Games', params:'captcha_text, g-recaptcha-response, h-captcha-response',
+     desc:'token 交给站点时用的字段名，各家不同，必须以抓包为准，不能照抄别站。'},
+    {id:uid(), name:'会话绑定', sites:'Steam, Epic Games', params:'captchagid',
+     desc:'cookie、gid、token 必须来自同一个会话。中途换 Session，token 就作废。'},
+    {id:uid(), name:'错误码归因', sites:'Steam, Epic Games, Google reCAPTCHA v2 demo', params:'',
+     desc:'101 = token 未被接受；409 = CSRF 缺失；403 = Cloudflare 拦截；INVALID_SITEKEY = key 与任务类型不匹配。'},
+    {id:uid(), name:'分数制', sites:'reCAPTCHA v3', params:'minScore, pageAction',
+     desc:'v3 没有通过/不通过，只有 0~1 的 score。判断成功的方式和 v2 完全不同。'},
+    {id:uid(), name:'TLS 指纹', sites:'Epic Games, Cloudflare 5 秒盾', params:'',
+     desc:'Cloudflare 拦的是握手指纹而不是 UA。macOS 自带 Python 链接 LibreSSL，指纹不像浏览器，直接 403。'}
+  ];
+
+  d.params = [
+    {id:uid(), name:'websiteURL', cn:'目标页面地址', type:'string', where:'createTask 请求体', role:'告诉平台验证码出现在哪个页面', required:'必需', platform:'YesCaptcha', similar:'提交地址', diff:'必须与提交地址同域，否则 token 被判为给别的站签的', how:'浏览器地址栏复制', source:'官方文档', verified:'已验证'},
+    {id:uid(), name:'websiteKey', cn:'sitekey', type:'string', where:'createTask 请求体', role:'标识是哪个站点的验证码', required:'必需', platform:'YesCaptcha', similar:'sitekey', diff:'异名同义，就是同一个东西', how:'F12 全局搜索 / 接口响应 / iframe src', source:'官方文档 + 实测', verified:'已验证'},
+    {id:uid(), name:'userAgent', cn:'浏览器标识', type:'string', where:'createTask + 提交请求头', role:'让 token 与 UA 绑定', required:'推荐', platform:'YesCaptcha', similar:'浏览器 UA', diff:'只接受 GET /useragent 的返回值，自己编的不行', how:'GET /useragent', source:'官方文档', verified:'已验证'},
+    {id:uid(), name:'isInvisible', cn:'隐形标记', type:'boolean', where:'createTask 请求体', role:'声明这是无勾选框的隐形验证码', required:'隐形时必需', platform:'YesCaptcha', similar:'size=invisible', diff:'页面参数与任务参数，含义相同写法不同', how:'iframe src 里 frame=checkbox-invisible', source:'实测', verified:'已验证'},
+    {id:uid(), name:'pageAction', cn:'动作名', type:'string', where:'createTask（v3）', role:'v3 打分的维度之一', required:'可选', platform:'YesCaptcha', similar:'grecaptcha.execute 的 action', diff:'异名同义', how:'页面 JS 里 execute(key,{action:"xxx"})', source:'官方文档', verified:'已验证'},
+    {id:uid(), name:'minScore', cn:'最低分', type:'number', where:'createTask（v3）', role:'低于该分数服务端自动重试', required:'可选', platform:'YesCaptcha', similar:'score', diff:'一个是要求，一个是结果', how:'官方文档', source:'官方文档', verified:'已验证'},
+    {id:uid(), name:'g-recaptcha-response', cn:'v2 token 落点', type:'string', where:'提交表单', role:'把 token 交给站点', required:'必需', platform:'目标站点', similar:'h-captcha-response / captcha_text', diff:'异名同义：名字不同，作用完全一样', how:'页面 textarea 的 name', source:'抓包', verified:'已验证'},
+    {id:uid(), name:'h-captcha-response', cn:'hCaptcha token 落点', type:'string', where:'提交 JSON', role:'把 token 交给站点', required:'必需', platform:'目标站点', similar:'g-recaptcha-response', diff:'异名同义；Epic 是否用它还没抓包确认', how:'抓一次真实登录请求', source:'推测', verified:'推测'},
+    {id:uid(), name:'captcha_text', cn:'Steam 的 token 落点', type:'string', where:'ajaxverifyemail 表单', role:'把 token 交给 Steam', required:'必需', platform:'Steam', similar:'g-recaptcha-response', diff:'异名同义，但必须同时带 captchagid', how:'joinsteam.js / 抓包', source:'抓包', verified:'已验证'},
+    {id:uid(), name:'captchagid', cn:'验证码会话 id', type:'string', where:'ajaxverifyemail 表单', role:'把 token 和本次验证码绑定', required:'必需', platform:'Steam', similar:'session id', diff:'同名不同义：不是 cookie 里的 session', how:'refreshcaptcha 响应里的 gid', source:'抓包', verified:'已验证'},
+    {id:uid(), name:'cf-turnstile-response', cn:'Turnstile token 落点', type:'string', where:'提交表单', role:'把 token 交给站点', required:'必需', platform:'目标站点', similar:'g-recaptcha-response', diff:'异名同义', how:'抓 dash.cloudflare.com 的登录请求', source:'推测', verified:'未知'},
+    {id:uid(), name:'rqdata', cn:'企业版附加数据', type:'string', where:'createTask', role:'企业版 hCaptcha 需要', required:'视站点', platform:'YesCaptcha', similar:'s 参数', diff:'不同厂商叫法不同', how:'加载验证码的那个请求', source:'官方文档', verified:'已验证'}
+  ];
+
+  d.links = [
+    {id:uid(), topic:'HTTP 表单 vs JSON', sites:'Steam, Google reCAPTCHA v2 demo, Epic Games', params:'g-recaptcha-response, h-captcha-response',
+     explain:'requests 里 data= 发的是 application/x-www-form-urlencoded，json= 发的是 application/json。用错格式，服务端会当没收到。判断方法：看抓包里 Content-Type。'},
+    {id:uid(), topic:'Cookie 与 Session', sites:'Steam, Epic Games', params:'captchagid',
+     explain:'requests.Session 会自动保存并回传 cookie。验证码链路里 cookie、gid、token 必须同源，所以全程一个 Session，中途新建就断链。'},
+    {id:uid(), topic:'Token 时效', sites:'全部', params:'gRecaptchaResponse',
+     explain:'token 一次性、约 120 秒。所以"先买好放着"是错的：买完立刻提交，失败就重新买。'},
+    {id:uid(), topic:'Python requests', sites:'全部', params:'',
+     explain:'三件套：Session 管 cookie、headers 管身份、timeout 防卡死。缺 timeout 时网络一抖就永久挂住。'},
+    {id:uid(), topic:'JSON 解析', sites:'全部', params:'',
+     explain:'r.json() 把响应转成 dict；先看 errorId 再看业务字段。YesCaptcha 的响应永远是 {errorId, errorCode, ...} 结构。'},
+    {id:uid(), topic:'错误码归因', sites:'Steam, Epic Games', params:'',
+     explain:'101 / 409 / 403 分别对应"token 不被接受 / CSRF 缺失 / 被 Cloudflare 拦"。先归因到哪一层，再决定改什么，比盲试省 points。'},
+    {id:uid(), topic:'TLS 指纹', sites:'Epic Games, Cloudflare 5 秒盾', params:'',
+     explain:'同一个 URL 浏览器能开、requests 403，多半是 JA3 指纹。curl_cffi 的 impersonate="chrome" 用 BoringSSL 复刻握手，能过第一层。'},
+    {id:uid(), topic:'抓包定位字段', sites:'全部', params:'',
+     explain:'F12 → Network → 手动操作一次 → 看 Payload 的键名和 Content-Type。这是唯一可靠的字段名来源，文档只写平台侧参数。'}
+  ];
+
+  d.compareSel = [];
+  d.tab = 'steps';
   return d;
 }
 
 /* ============================================================
    状态与工具
    ============================================================ */
-const KEY = 'yc-lab-v5';
+const KEY = 'yc-lab-v6';
 const STEPS = ['认类型','找参数','买 token','交 token','被接受','排查'];
 const CYCLE = ['⬜','✅','⚠️'];
+const TABS = [['steps','学习步骤'],['concepts','共同知识'],['compare','差异对比'],['params','参数分析'],['links','知识关联']];
+const VERIFY = ['已验证','推测','未知'];
 
-/* 工具函数要先于 load() 定义：seed() 里要用 uid()，顺序反了会 TDZ 报错 */
 const uid = () => Math.random().toString(36).slice(2,9);
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today = () => new Date().toISOString().slice(0,10);
 const done = p => p.steps.filter(s=>s.st==='✅').length;
 const accepted = p => p.steps[4] && p.steps[4].st==='✅';
-function norm(p){                    /* 兼容旧格式：steps 是字符串数组 */
-  p.steps = (p.steps||[]).map((s,i)=> typeof s==='string' ? {st:s, how:''} : s);
+
+function norm(p){
+  p.steps = (p.steps||[]).map(s => typeof s==='string' ? {st:s, how:''} : s);
   while(p.steps.length < STEPS.length) p.steps.push({st:'⬜', how:''});
+  if(p.scene === undefined) p.scene = '';
   return p;
 }
 function toast(m){
@@ -448,14 +512,32 @@ function save(){
   timer = setTimeout(()=>{ try{ localStorage.setItem(KEY, JSON.stringify(db)) }catch(e){ toast('保存失败') } }, 250);
 }
 let db = load(), timer = null, scrollTo = null;
+if(!db.tab) db.tab = 'steps';
+if(!db.compareSel) db.compareSel = [];
 
 /* ============================================================
    渲染
    ============================================================ */
 function render(){
-  document.getElementById('matrix').innerHTML = matrixHtml();
-  document.getElementById('projects').innerHTML = db.projects.map(cardHtml).join('') + orphanLogsHtml();
+  document.getElementById('tabs').innerHTML = TABS.map(([k,t])=>
+    `<button class="${db.tab===k?'on':''}" onclick="setTab('${k}')">${t}</button>`).join('');
+  const V = {steps:vSteps, concepts:vConcepts, compare:vCompare, params:vParams, links:vLinks}[db.tab] || vSteps;
+  document.getElementById('view').innerHTML = V();
   if(scrollTo){ const el=document.getElementById('c-'+scrollTo); if(el) el.scrollIntoView({block:'start'}); scrollTo=null }
+}
+function setTab(t){ db.tab = t; save(); render(); window.scrollTo(0,0) }
+
+/* ============================================================
+   ① 学习步骤
+   ============================================================ */
+function vSteps(){
+  return `<div class="card">${matrixHtml()}</div>
+  ${db.projects.map(cardHtml).join('')}
+  <div class="row" style="margin:0 0 14px"><button class="primary" onclick="addProject()">＋ 新建站点</button></div>
+  <div class="card">
+    <h2>六步是什么意思</h2>
+    <p class="hint" style="margin:0">① 认出这是哪种验证码 · ② 找到 sitekey 和接口 · ③ 买到 token · ④ 把 token 交出去 · ⑤ 服务端真的接受 · ⑥ 失败时能定位。第 ⑤ 步是 ✅ 才算这个站过关。</p>
+  </div>`;
 }
 
 function matrixHtml(){
@@ -484,6 +566,7 @@ function cardHtml(p){
         ${fld(p,'url','地址')}${fld(p,'captcha','验证码')}
         ${fld(p,'sitekey','sitekey / 参数')}${fld(p,'taskType','任务类型')}
         ${fld(p,'submitField','提交字段')}${fld(p,'result','最近结果')}
+        ${fld(p,'scene','适用场景')}
       </div>
 
       <h2 style="margin-top:18px">实施步骤</h2>
@@ -526,21 +609,6 @@ function logBlock(p){
   <button style="margin-top:8px" onclick="addLog('${p.id}')">＋ 记一笔</button>`;
 }
 
-function orphanLogsHtml(){
-  const rows = db.logs.filter(l=>!l.pid).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-  if(!rows.length) return '';
-  return `<div class="card"><h2>未归类记录</h2>
-    <table class="logtable">
-      ${rows.map(l=>`<tr>
-        <td style="width:130px"><input class="mono" type="date" data-log="${l.id}" data-k="date" value="${esc(l.date)}"></td>
-        <td><input type="text" data-log="${l.id}" data-k="site" value="${esc(l.site)}"></td>
-        <td><input type="text" data-log="${l.id}" data-k="what" value="${esc(l.what)}"></td>
-        <td style="width:80px"><input type="text" data-log="${l.id}" data-k="result" value="${esc(l.result)}"></td>
-        <td><button class="danger" style="padding:2px 7px" onclick="rmLog('${l.id}')">删</button></td>
-      </tr>`).join('')}
-    </table></div>`;
-}
-
 function fld(p,k,label){
   return `<div><label class="f">${label}</label><input type="text" data-p="${p.id}" data-k="${k}" value="${esc(p[k])}"></div>`;
 }
@@ -548,6 +616,161 @@ function badge(p){
   if(accepted(p)) return '<span class="b ok">已验证通过</span>';
   if(p.steps.some(s=>s.st==='⚠️')) return '<span class="b warn">'+esc(p.result)+'</span>';
   return '<span class="b mute">'+esc(p.result||'未验证')+'</span>';
+}
+
+/* ============================================================
+   ② 共同知识：同一概念在不同站点怎么出现
+   ============================================================ */
+function vConcepts(){
+  return `<div class="card">
+    <h2>共同知识点</h2>
+    <p class="hint" style="margin:0 0 10px">一个概念一行。「涉及站点」写站点名，用逗号分隔；「相关参数」写参数名。点站点名可以跳到那个站。</p>
+    ${db.concepts.map(c=>`
+      <div class="item">
+        <div class="row" style="justify-content:space-between">
+          <b>${esc(c.name)}</b>
+          <button class="danger" style="padding:2px 8px" onclick="rmRow('concepts','${c.id}')">删</button>
+        </div>
+        <div class="fields" style="margin-top:8px">
+          ${cf('concepts',c,'name','概念')}
+          ${cf('concepts',c,'sites','涉及站点（逗号分隔）')}
+          ${cf('concepts',c,'params','相关参数（逗号分隔）')}
+        </div>
+        <label class="f" style="margin-top:8px">说明</label>
+        <textarea data-c="concepts" data-id="${c.id}" data-k="desc">${esc(c.desc)}</textarea>
+        <div class="hint" style="margin-top:6px">${siteLinks(c.sites)}</div>
+      </div>`).join('')}
+    <button onclick="addRow('concepts')">＋ 加一个概念</button>
+  </div>`;
+}
+function siteLinks(str){
+  return String(str||'').split(/[,，]/).map(x=>x.trim()).filter(Boolean).map(n=>{
+    const p = db.projects.find(p=>p.name===n);
+    return p ? `<a href="#c-${p.id}" onclick="setTab('steps');jump('${p.id}');return false">${esc(n)}</a>` : esc(n);
+  }).join(' · ');
+}
+
+/* ============================================================
+   ③ 差异对比：选两个以上站点，自动算共同点和不同点
+   ============================================================ */
+const CMP_FIELDS = [['captcha','验证码'],['taskType','任务类型'],['sitekey','sitekey 来源'],
+                    ['submitField','提交字段'],['scene','适用场景'],['result','当前结果']];
+
+function vCompare(){
+  const sel = db.projects.filter(p=>db.compareSel.includes(p.id));
+  return `<div class="card">
+    <h2>选要对比的站点</h2>
+    <div class="row">
+      ${db.projects.map(p=>`<label class="row" style="gap:5px;font-size:13px">
+        <input type="checkbox" style="width:auto" ${db.compareSel.includes(p.id)?'checked':''}
+               onchange="toggleCmp('${p.id}',this.checked)"> ${esc(p.name)}</label>`).join('')}
+    </div>
+  </div>
+  ${sel.length < 2 ? '<div class="card hint">至少选两个站点。</div>' : `
+  <div class="card">
+    <h2>逐项对比</h2>
+    <div style="overflow-x:auto">
+    <table class="cmptable">
+      <tr><th style="width:110px">维度</th>${sel.map(p=>`<th>${esc(p.name)}</th>`).join('')}</tr>
+      ${CMP_FIELDS.map(([k,label])=>`<tr><td class="hint">${label}</td>${sel.map(p=>`<td>${esc(p[k]||'—')}</td>`).join('')}</tr>`).join('')}
+      <tr><td class="hint">六步进度</td>${sel.map(p=>`<td>${p.steps.map(s=>s.st).join('')} <span class="hint">${done(p)}/6</span></td>`).join('')}</tr>
+    </table></div>
+  </div>
+  <div class="card">
+    <h2>自动归纳</h2>
+    ${cmpSummary(sel)}
+  </div>`}`;
+}
+function cmpSummary(sel){
+  const same = [], diff = [];
+  CMP_FIELDS.forEach(([k,label])=>{
+    const vals = sel.map(p=>String(p[k]||'').trim());
+    if(vals.every(v=>v && v===vals[0])) same.push(`<b>${label}</b>：都是「${esc(vals[0])}」`);
+    else if(vals.some(Boolean)) diff.push(`<b>${label}</b>：${sel.map((p,i)=>`${esc(p.name)} = ${esc(vals[i]||'—')}`).join(' ｜ ')}`);
+  });
+  return `<p class="hint" style="margin:0 0 6px">共同点</p>
+  <ul style="margin:0 0 14px 18px;padding:0;font-size:13.5px">${same.map(x=>`<li>${x}</li>`).join('')||'<li class="hint">没有完全相同的项</li>'}</ul>
+  <p class="hint" style="margin:0 0 6px">不同点</p>
+  <ul style="margin:0 0 0 18px;padding:0;font-size:13.5px">${diff.map(x=>`<li>${x}</li>`).join('')||'<li class="hint">没有差异</li>'}</ul>`;
+}
+function toggleCmp(id,on){
+  db.compareSel = on ? db.compareSel.concat([id]) : db.compareSel.filter(x=>x!==id);
+  save(); render();
+}
+
+/* ============================================================
+   ④ 参数分析：统一参数字典
+   ============================================================ */
+const PARAM_FIELDS = [
+  ['name','参数名'],['cn','中文解释'],['type','数据类型'],['where','所属位置'],
+  ['role','参数作用'],['required','是否必需'],['platform','所属平台'],
+  ['similar','相似参数'],['diff','参数差异'],['how','寻找方法'],['source','信息来源']
+];
+function vParams(){
+  return `<div class="card">
+    <h2>参数字典</h2>
+    <p class="hint" style="margin:0 0 10px">同名不同义、异名同义都写在「参数差异」里。右上角标的是这条信息的可信度。</p>
+    ${db.params.map(x=>`
+      <div class="item">
+        <div class="row" style="justify-content:space-between">
+          <b class="mono">${esc(x.name)}</b>
+          <span class="row" style="gap:6px">
+            <select style="width:auto" data-c="params" data-id="${x.id}" data-k="verified">
+              ${VERIFY.map(v=>`<option ${v===x.verified?'selected':''}>${v}</option>`).join('')}
+            </select>
+            <button class="danger" style="padding:2px 8px" onclick="rmRow('params','${x.id}')">删</button>
+          </span>
+        </div>
+        <div class="fields" style="margin-top:8px">
+          ${PARAM_FIELDS.map(([k,label])=>cf('params',x,k,label)).join('')}
+        </div>
+      </div>`).join('')}
+    <button onclick="addRow('params')">＋ 加一个参数</button>
+  </div>`;
+}
+
+/* ============================================================
+   ⑤ 知识关联：验证码 ↔ 基础概念
+   ============================================================ */
+function vLinks(){
+  return `<div class="card">
+    <h2>知识关联</h2>
+    <p class="hint" style="margin:0 0 10px">把验证码和 Python / HTTP / JSON / Cookie / Session / Token 这些基础串起来。</p>
+    ${db.links.map(l=>`
+      <div class="item">
+        <div class="row" style="justify-content:space-between">
+          <b>${esc(l.topic)}</b>
+          <button class="danger" style="padding:2px 8px" onclick="rmRow('links','${l.id}')">删</button>
+        </div>
+        <div class="fields" style="margin-top:8px">
+          ${cf('links',l,'topic','知识点')}
+          ${cf('links',l,'sites','相关站点（逗号分隔）')}
+          ${cf('links',l,'params','相关参数（逗号分隔）')}
+        </div>
+        <label class="f" style="margin-top:8px">解释</label>
+        <textarea data-c="links" data-id="${l.id}" data-k="explain">${esc(l.explain)}</textarea>
+        <div class="hint" style="margin-top:6px">${siteLinks(l.sites)}</div>
+      </div>`).join('')}
+    <button onclick="addRow('links')">＋ 加一条关联</button>
+  </div>`;
+}
+
+/* ============================================================
+   通用：可编辑字段 / 增删
+   ============================================================ */
+function cf(coll,row,k,label){
+  return `<div><label class="f">${label}</label>
+    <input type="text" data-c="${coll}" data-id="${row.id}" data-k="${k}" value="${esc(row[k])}"></div>`;
+}
+function addRow(coll){
+  if(coll==='concepts') db.concepts.push({id:uid(), name:'新概念', desc:'', sites:'', params:''});
+  if(coll==='params') db.params.push({id:uid(), name:'', cn:'', type:'', where:'', role:'', required:'', platform:'', similar:'', diff:'', how:'', source:'', verified:'未知'});
+  if(coll==='links') db.links.push({id:uid(), topic:'新知识点', explain:'', sites:'', params:''});
+  save(); render();
+}
+function rmRow(coll,id){
+  if(!confirm('删除这一条？')) return;
+  db[coll] = db[coll].filter(x=>x.id!==id); save(); render();
 }
 
 /* ============================================================
@@ -575,7 +798,7 @@ function delProject(id){
 function addProject(){
   const name = prompt('站点名称：','') || '未命名';
   db.projects.push({id:uid(), name, url:'', captcha:'', sitekey:'', taskType:'', submitField:'',
-                    result:'', note:'', code:'', date:today(), steps:STEPS.map(()=>({st:'⬜', how:''}))});
+                    result:'', scene:'', note:'', code:'', date:today(), steps:STEPS.map(()=>({st:'⬜', how:''}))});
   save(); render();
 }
 function copyCode(id){
@@ -591,6 +814,11 @@ document.addEventListener('input', e=>{
     if(row){ row[el.dataset.k] = el.value; save() }
     return;
   }
+  if(el.dataset.c){
+    const row = db[el.dataset.c].find(x=>x.id===el.dataset.id);
+    if(row){ row[el.dataset.k] = el.value; save() }
+    return;
+  }
   if(el.dataset.stepHow !== undefined && el.dataset.p){
     const p = db.projects.find(x=>x.id===el.dataset.p);
     if(p){ p.steps[Number(el.dataset.stepHow)].how = el.value; save() }
@@ -599,6 +827,13 @@ document.addEventListener('input', e=>{
   if(el.dataset.p && el.dataset.k){
     const p = db.projects.find(x=>x.id===el.dataset.p);
     if(p){ p[el.dataset.k] = el.value; save() }
+  }
+});
+document.addEventListener('change', e=>{
+  const el = e.target;
+  if(el.dataset.c && el.tagName === 'SELECT'){
+    const row = db[el.dataset.c].find(x=>x.id===el.dataset.id);
+    if(row){ row[el.dataset.k] = el.value; save() }
   }
 });
 
@@ -628,10 +863,10 @@ function importData(){
   inp.click();
 }
 
-window.cycle=cycle; window.setStep=setStep; window.jump=jump;
+window.cycle=cycle; window.setStep=setStep; window.jump=jump; window.setTab=setTab;
 window.addLog=addLog; window.rmLog=rmLog; window.delProject=delProject;
 window.copyCode=copyCode; window.exportData=exportData; window.importData=importData;
-window.addProject=addProject;
+window.addProject=addProject; window.addRow=addRow; window.rmRow=rmRow; window.toggleCmp=toggleCmp;
 
 render();
 </script>
