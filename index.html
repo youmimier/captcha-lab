@@ -26,7 +26,7 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--blue-soft);borde
 label.f{display:block;font-size:12px;color:var(--muted);margin:0 0 3px}
 .fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-button{font:inherit;font-size:13px;padding:6px 11px;border-radius:7px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer}
+button{font:inherit;font-size:13px;padding:6px 11px;border-radius:7px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;white-space:nowrap}
 button:hover{background:#f6f8fb}
 button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
 button.danger{color:var(--bad);border-color:#f3c9c4}
@@ -77,14 +77,30 @@ details>summary{cursor:pointer;font-size:13px;color:var(--blue);margin-top:12px}
 .cmptable{width:100%;border-collapse:collapse;font-size:13px;min-width:520px}
 .cmptable th,.cmptable td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
 .cmptable th{background:#fbfcfd;font-weight:500;font-size:12.5px}
-@media (max-width:760px){.wrap{padding:12px 12px 60px}.mname{width:120px}}
+/* 教材进度：按官方文档目录一行一条 */
+.sylsec>h3{font-size:13.5px;margin:0 0 8px;color:var(--ink);font-weight:600;display:flex;gap:8px;align-items:baseline}
+.sylrow{display:flex;gap:9px;align-items:center;padding:4px 0;border-bottom:1px dashed var(--line)}
+.sylrow:last-child{border-bottom:none}
+.sylst{width:26px;height:22px;flex:none;border-radius:5px;display:flex;align-items:center;justify-content:center;
+ font-size:12px;cursor:pointer;border:1px solid var(--line);background:#f7f9fb;user-select:none}
+.sylst.ok{background:var(--ok-soft);border-color:#bfe3d0}
+.sylst.doing{background:var(--warn-soft);border-color:#ecdcb8}
+.sylst:hover{outline:2px solid var(--blue-soft)}
+.sylname{width:230px;flex:none;font-size:13.5px}
+.sylnote{flex:1;min-width:120px}
+.sylnote input{border-color:transparent;background:transparent;padding:3px 6px;font-size:13px}
+.sylnote input:hover{border-color:var(--line);background:#fff}
+.sylnote input:focus{background:#fff;border-color:var(--blue)}
+.cathead{font-size:13px;color:var(--muted);margin:18px 0 8px;padding-bottom:5px;border-bottom:1px solid var(--line)}
+.cathead b{color:var(--ink);font-size:13.5px}
+@media (max-width:760px){.wrap{padding:12px 12px 60px}.mname{width:120px}.sylname{width:130px}}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="top">
     <h1>验证码学习台</h1>
-    <span class="sub">方格里点一下就切换状态 · ⬜ 未做 → ✅ 完成 → ⚠️ 有问题</span>
+    <span class="sub">教材进度按官方文档目录排 · 实战站点按验证码家族分组 · 方格里点一下切换状态</span>
     <span class="right"><button onclick="exportData()">导出备份</button><button onclick="importData()">导入</button></span>
   </div>
   <div class="tabs" id="tabs"></div>
@@ -277,6 +293,48 @@ const CODE_V3 = full([
 '#                   headers={"User-Agent": solution["userAgent"]}, timeout=30)'
 ].join('\n'));
 
+const CODE_NETFLIX = full([
+'# ============ 以下：Netflix（企业版 v3，token 藏在 GraphQL 里）============',
+'# 这个脚本只负责「买 token」。提交靠浏览器里的拦截器，见下面的 JS。',
+'',
+'SITE = "https://www.netflix.com/login"',
+'solution = solve({"type": "RecaptchaV3EnterpriseTask",        # 企业版，20 points',
+'                  "websiteURL": SITE,',
+'                  "websiteKey": "6Lf8hrcUAAAAAIpQAFW2VFjtiYnThOjZOA5xvLyR"})',
+'                  # action 是空字符串 → 不填 pageAction',
+'',
+'token = solution["gRecaptchaResponse"]',
+'print("token:", token)                 # 2596 字符，0cAFcWeA 开头',
+'print("userAgent:", solution["userAgent"])',
+'',
+'# ---- 拿到 token 后，在浏览器控制台里做这两步 ----',
+'# ① 装拦截器（页面刷新后要重装）：',
+'#   (() => {',
+'#     const _f = window.fetch;',
+'#     window.fetch = function (u, o) {',
+'#       try {',
+'#         if (o && typeof o.body === "string" && o.body.includes("recaptchaResponseToken")) {',
+'#           const b = JSON.parse(o.body);',
+'#           const f = (b.variables?.inputFields || []).find(x => x.name === "recaptchaResponseToken");',
+'#           if (f && window.__NEWTOKEN) { f.value.stringValue = window.__NEWTOKEN;',
+'#             o = Object.assign({}, o, { body: JSON.stringify(b) });',
+'#             console.log("✅ 已换 token"); }',
+'#         }',
+'#       } catch (e) {}',
+'#       return _f.apply(this, [u, o]);',
+'#     };',
+'#     window.__HOOK_VERSION = 2;',
+'#   })();',
+'#',
+'# ② 把 token 塞进去，然后立刻点 Continue：',
+'#   window.__NEWTOKEN = "0cAFcWeA..."',
+'',
+'# ---- 判读 ----',
+'# errorDetail=INVALID_INPUT + 缺邮箱/密码错误  → 验证码已过',
+'# 出现 captcha / recaptcha 字样              → token 被拒',
+'# 403 或返回 HTML                            → 会话或 header 不对'
+].join('\n'));
+
 const CODE_CF = full([
 '# ============ 以下：Cloudflare 5 秒盾 ============',
 '# 整页 challenge，不需要 sitekey，只要目标页地址',
@@ -363,7 +421,7 @@ function seed(){
          ]),
          note:'与 hCaptcha 最大的差别：返回的 token 字段叫 token。'}),
 
-      P({name:'reCAPTCHA v3', url:'https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php', captcha:'reCAPTCHA v3',
+      P({name:'Google reCAPTCHA v3 demo', url:'https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php', captcha:'reCAPTCHA v3',
          sitekey:'6LdKlZEpAAAAAAOQjzC2v_d36tWxCl6dWsozdSy9', taskType:'RecaptchaV3TaskProxyless',
          submitField:'g-recaptcha-response（页面隐藏域）', result:'token 拿到，提交未验证', code:CODE_V3, date:'2026-12-07',
          steps:S([
@@ -375,6 +433,19 @@ function seed(){
            {st:'⬜', how:'score 太低（<0.5）换个 minScore 重试；v3 失败没有提示，只能靠分数判断'}
          ]),
          note:'v3 和 v2 最大的区别：没有交互，token 是一串分数凭证。判断"成功"的方式变了——不是看提示，而是看 score 和接口有没有 captcha 错误。'}),
+
+      P({name:'Netflix', url:'https://www.netflix.com/login', captcha:'reCAPTCHA v3 企业版',
+         sitekey:'6Lf8hrcUAAAAAIpQAFW2VFjtiYnThOjZOA5xvLyR', taskType:'RecaptchaV3EnterpriseTask',
+         submitField:'GraphQL 的 recaptchaResponseToken 字段', result:'⚠️ 业务层报缺邮箱 = 验证码已过', code:CODE_NETFLIX, date:'2026-12-07',
+         steps:S([
+           {st:'✅', how:'控制台扫 script[src]，看到 enterprise.js?render= → v3 企业版。普通 api.js?render= 是 v3，两者任务类型不同。'},
+           {st:'✅', how:'findRecaptchaClients() 拿到 6Lf8hrcU…；action 是空字符串，所以 pageAction 不填。'},
+           {st:'✅', how:'RecaptchaV3EnterpriseTask，20 分/次。token 2596 字符，以 0cAFcWeA 开头。'},
+           {st:'✅', how:'token 不在表单里，藏在 GraphQL 请求体的 variables.inputFields 数组里，字段名 recaptchaResponseToken。用 fetch 拦截器只换这一个值。'},
+           {st:'⚠️', how:'提交后返回 errorDetail=INVALID_INPUT、message=「Email or phone number is required for PROFILE_LOGIN」——没有 captcha 字样，说明穿过了验证码，卡在业务层。'},
+           {st:'✅', how:'判读看 errorDetail 不看 message：INVALID_INPUT / 缺字段 / 密码错误 = 验证码已过；出现 captcha 字样 = token 被拒。'}
+         ]),
+         note:'铁证还差一步：刷新页面 → 填 test1234@gmail.com → 点 Continue → 如果报「密码错误」而不是「缺邮箱」，就 100% 确认验证码通过。再花 20 分。\n\n这次同时证明：YesCaptcha 的 token 可以跨 IP 使用（解票在它那边，提交在你这边）。\n\n注意：页面刷新后拦截器会丢，要重新装一次，确认 window.__HOOK_VERSION === 2 再继续。'}),
 
       P({name:'Cloudflare 5 秒盾', url:'https://（被盾挡住的页面）', captcha:'Cloudflare Challenge',
          sitekey:'不需要 sitekey', taskType:'CloudFlareTaskProxyless',
@@ -388,6 +459,33 @@ function seed(){
            {st:'⚠️', how:'自己用 requests 打会被 TLS 指纹拦，curl_cffi impersonate 是已知解法'}
          ]),
          note:'5 秒盾和 Turnstile 是两回事：Turnstile 是页面里的组件，5 秒盾是整页拦截。'}),
+
+      /* ---- 图像识别：还没开始，先把位置留出来 ---- */
+      P({name:'reCAPTCHA v2 图像识别', url:'https://www.google.com/recaptcha/api2/demo', captcha:'reCAPTCHA v2（图像点选）',
+         sitekey:'6Le-wvkSAAAAAPBMRTvw0Q4Muexq9bi0DJwx_mJ-', taskType:'RecaptchaV2Classification + Selenium',
+         submitField:'在浏览器里点，不走表单', result:'未开始', code:'', date:'',
+         steps:S([
+           {st:'⬜', how:'和协议接口的区别：协议接口买 token；图像识别是买「点哪里」，由你的浏览器去点。'},
+           {st:'⬜', how:'教材：tasks/recaptcha-classification + guides/recaptcha-click-selenium'},
+           {st:'⬜', how:'createTask 传 type=RecaptchaV2Classification + imageBase64（题图截图），拿回坐标'},
+           {st:'⬜', how:'Selenium 按坐标点击，点完再截图，循环到通过'},
+           {st:'⬜', how:'判据：勾选框变绿 / 页面放行，而不是拿到 token'},
+           {st:'⬜', how:'失败常见：截图裁错区域、坐标没换算成页面坐标、iframe 没切进去'}
+         ]),
+         note:'这条路不产出 token，产出的是「点击坐标」。适合协议接口过不去的站（比如要求真实鼠标轨迹的）。'}),
+
+      P({name:'hCaptcha 图像识别', url:'https://accounts.hcaptcha.com/demo', captcha:'hCaptcha（图像点选）',
+         sitekey:'10000000-ffff-ffff-ffff-000000000001', taskType:'HCaptchaClassification + Selenium',
+         submitField:'在浏览器里点，不走表单', result:'未开始', code:'', date:'',
+         steps:S([
+           {st:'⬜', how:'和协议接口的区别：协议接口买 token；图像识别是买「点哪里」，由你的浏览器去点。'},
+           {st:'⬜', how:'教材：tasks/hcaptcha-classification + guides/hcaptcha-click-selenium'},
+           {st:'⬜', how:'createTask 传 type=HCaptchaClassification + 题图，拿回坐标'},
+           {st:'⬜', how:'Selenium 按坐标点击，点完再截图，循环到通过'},
+           {st:'⬜', how:'判据：勾选框变绿 / 页面放行'},
+           {st:'⬜', how:'失败常见：题图有多张、要按顺序点、iframe 层级深'}
+         ]),
+         note:'hCaptcha 的题图是九宫格，一次可能给多张图，要按题目顺序点。'}),
     ],
     logs: [
       {id:uid(), date:'2026-12-01', site:'Steam', what:'跑通 solve，拿到第一张 P1_ token', result:'成功'},
@@ -462,8 +560,80 @@ function seed(){
      explain:'F12 → Network → 手动操作一次 → 看 Payload 的键名和 Content-Type。这是唯一可靠的字段名来源，文档只写平台侧参数。'}
   ];
 
+  /* ============================================================
+     教材进度：完全按官方文档目录（docs.yescaptcha.com/zh/）排
+     状态：⬜ 没学 · 🟡 在学/半懂 · ✅ 能自己讲清楚并跑通
+     以后文档加新章节，在这里加一行就行
+     ============================================================ */
+  const DOC = 'https://docs.yescaptcha.com/zh/';
+  const SY = (sec, name, path, st, note) => ({id:uid(), sec, name, url:path?DOC+path+'/':'', st, note:note||''});
+  d.syllabus = [
+    /* 入门 */
+    SY('入门','简介','getting-started/introduction','✅','两种用法：协议接口买 token / 图像识别买坐标'),
+    SY('入门','快速开始','getting-started/quickstart','✅','12-01 跑通，拿到第一张 P1_ token'),
+    SY('入门','接入地址','getting-started/endpoints','✅','api.yescaptcha.com，全部方法都是 POST JSON'),
+    SY('入门','计费与退点','getting-started/billing','✅','createTask 报错不计费；失败和超时自动退'),
+
+    /* API 参考 */
+    SY('API 参考','请求与响应','api/overview','✅','统一 {clientKey, task} 进，{errorId, status, solution} 出'),
+    SY('API 参考','createTask 创建任务','api/create-task','✅','参数错在这一步就报，不扣点，可以放心试'),
+    SY('API 参考','getTaskResult 获取结果','api/get-task-result','✅','每 5 秒轮询，status=ready 才取 solution'),
+    SY('API 参考','getBalance 查询余额','api/get-balance','✅','12-07 查过：1129 分'),
+    SY('API 参考','getSoftID 查询开发者 ID','api/get-soft-id','⬜','开发者分成要用，还没碰'),
+    SY('API 参考','report 上报结果','api/report','⬜','报错结果能退点，还没用过'),
+    SY('API 参考','useragent 获取 UA','api/useragent','✅','免费接口；token 和 UA 绑定，提交要用返回的那个'),
+    SY('API 参考','错误码','api/errors','✅','踩过 INVALID_SITEKEY / 101 / 409 / 403'),
+    SY('API 参考','并发限制与自动暂停','api/rate-limits','⬜','并发超了会被自动暂停，还没遇到'),
+
+    /* 任务类型 */
+    SY('任务类型','任务类型与价格','tasks','✅','v2 30 分 / v3 20 分 / Turnstile 25 分 / 5 秒盾 25 分'),
+    SY('任务类型','用 token 完成 reCAPTCHA','guides/submit-recaptcha-token','✅','v2 demo 页跑通过'),
+    SY('任务类型','reCAPTCHA v2','tasks/recaptcha-v2','✅','NoCaptchaTaskProxyless，demo 页通过'),
+    SY('任务类型','reCAPTCHA v3','tasks/recaptcha-v3','✅','RecaptchaV3TaskProxyless；M1S7/M1S9 是固定 0.7/0.9 分'),
+    SY('任务类型','hCaptcha','tasks/hcaptcha','✅','Steam / Epic 用过；隐形要加 isInvisible'),
+    SY('任务类型','Turnstile','tasks/turnstile','✅','返回字段叫 token，不叫 gRecaptchaResponse'),
+    SY('任务类型','Cloudflare 5 秒盾','tasks/cloudflare-challenge','🟡','token 拿到了，提交还没验证'),
+    SY('任务类型','图像识别 · reCAPTCHA 点选','tasks/recaptcha-classification','⬜','买坐标，不买 token'),
+    SY('任务类型','图像识别 · hCaptcha 点选','tasks/hcaptcha-classification','⬜','九宫格，可能一次多张图'),
+    SY('任务类型','图像识别 · FunCaptcha','tasks/funcaptcha-classification','⬜','Steam 不是这个，别搞混'),
+    SY('任务类型','图像识别 · AWS B-Captcha','tasks/aws-bcaptcha-classification','⬜',''),
+    SY('任务类型','图片转文字','tasks/image-to-text','⬜','最基础的一种，纯 OCR'),
+
+    /* 实战指南 */
+    SY('实战指南','判断网站用的是哪种验证码','guides/identify-captcha','✅','扫 script[src] 看 api.js / enterprise.js / hcaptcha / turnstile'),
+    SY('实战指南','找 reCAPTCHA 参数','guides/find-recaptcha-parameters','✅','findRecaptchaClients() + ___grecaptcha_cfg'),
+    SY('实战指南','找 hCaptcha 参数','guides/find-hcaptcha-parameters','✅','data-sitekey / iframe src / 接口下发'),
+    SY('实战指南','找 Turnstile 参数','guides/find-turnstile-parameters','✅','0x 开头，搜 cf-turnstile'),
+    SY('实战指南','reCAPTCHA v2 图像识别模拟点击（Selenium）','guides/recaptcha-click-selenium','⬜',''),
+    SY('实战指南','hCaptcha 图像识别模拟点击（Selenium）','guides/hcaptcha-click-selenium','⬜',''),
+
+    /* 示例代码 */
+    SY('示例代码','示例代码与 SDK','samples','🟡','自己写通了，官方 SDK 还没看'),
+    SY('示例代码','Python','samples/python','✅','一直在用'),
+    SY('示例代码','Node.js','samples/nodejs','⬜',''),
+    SY('示例代码','C#','samples/csharp','⬜',''),
+    SY('示例代码','易语言','samples/easy-language','⬜',''),
+
+    /* 账户 */
+    SY('账户','多个 clientKey：额度、IP 白名单和过期时间','account/client-keys','⬜','key 泄露过，该学怎么建子 key 和限 IP'),
+    SY('账户','充值与 VIP','account/recharge','⬜',''),
+    SY('账户','邀请奖励','account/referral','⬜',''),
+    SY('账户','开发者分成','account/developer','⬜',''),
+
+    /* 帮助 */
+    SY('帮助','常见问题','help/faq','⬜',''),
+    SY('帮助','连接与网络问题','help/troubleshooting','🟡','踩过 TLS 指纹 / Cloudflare 403'),
+    SY('帮助','联系我们','help/contact','⬜',''),
+    SY('服务更新记录','更新记录','changelog','⬜',''),
+  ];
+
+  /* 站点分类：实战层按验证码家族分组，和教材的「任务类型」一一对应 */
+  d.projects.forEach(p => { if(!p.cat) p.cat = CAT[p.name] || '其他' });
+
+  d.seedVersion = 2;          /* 存档版本：低于这个数就补新种子（见 load） */
   d.compareSel = [];
-  d.tab = 'steps';
+  d.tab = 'syllabus';
+  d.cmpDims = DEFAULT_DIMS.map(x=>Object.assign({id:uid(), custom:false}, x));
   return d;
 }
 
@@ -473,8 +643,18 @@ function seed(){
 const KEY = 'yc-lab-v6';
 const STEPS = ['认类型','找参数','买 token','交 token','被接受','排查'];
 const CYCLE = ['⬜','✅','⚠️'];
-const TABS = [['steps','学习步骤'],['concepts','共同知识'],['compare','差异对比'],['params','参数分析'],['links','知识关联']];
+const TABS = [['syllabus','教材进度'],['steps','实战站点'],['concepts','共同知识'],['compare','差异对比'],['params','参数分析'],['links','知识关联']];
 const VERIFY = ['已验证','推测','未知'];
+const SYL_CYCLE = ['⬜','🟡','✅'];          /* 教材状态：没学 → 在学 → 会了 */
+const CAT_ORDER = ['hCaptcha','reCAPTCHA v2','reCAPTCHA v3','Turnstile','Cloudflare 盾','图像识别','其他'];
+/* 站点名 → 分类。老存档没有 cat 字段时靠这张表补，新增站点在这里加一行 */
+const CAT = {
+  'Steam':'hCaptcha', 'Epic Games':'hCaptcha',
+  'Google reCAPTCHA v2 demo':'reCAPTCHA v2', 'recaptcha.net demo（备用镜像）':'reCAPTCHA v2',
+  'reCAPTCHA v3':'reCAPTCHA v3', 'Google reCAPTCHA v3 demo':'reCAPTCHA v3', 'Netflix':'reCAPTCHA v3',
+  'Cloudflare Turnstile':'Turnstile', 'Cloudflare 5 秒盾':'Cloudflare 盾',
+  'reCAPTCHA v2 图像识别':'图像识别', 'hCaptcha 图像识别':'图像识别'
+};
 
 const uid = () => Math.random().toString(36).slice(2,9);
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -486,6 +666,8 @@ function norm(p){
   p.steps = (p.steps||[]).map(s => typeof s==='string' ? {st:s, how:''} : s);
   while(p.steps.length < STEPS.length) p.steps.push({st:'⬜', how:''});
   if(p.scene === undefined) p.scene = '';
+  if(!p.extra) p.extra = {};
+  if(!p.cat) p.cat = '其他';          /* 老存档没有分类字段 */
   return p;
 }
 function toast(m){
@@ -498,8 +680,30 @@ function toast(m){
 function load(){
   try{
     const raw = localStorage.getItem(KEY);
-    if(!raw) return seed();
-    const d = Object.assign(seed(), JSON.parse(raw));
+    const base = seed();
+    /* 先抓住种子里的项目和教材：下面 Object.assign 会把 base.projects 整个换掉 */
+    const seedProjects = base.projects, seedSyl = base.syllabus, seedVer = base.seedVersion;
+    if(!raw) return base;
+    const parsed = JSON.parse(raw);
+    const oldVer = parsed.seedVersion || 1;      /* 存档自己的版本号，必须在 assign 之前取 */
+    const d = Object.assign(base, parsed);
+
+    /* 改名迁移：老存档里叫「reCAPTCHA v3」，现在统一叫「Google reCAPTCHA v3 demo」 */
+    const oldV3 = (d.projects||[]).find(p=>p.name === 'reCAPTCHA v3');
+    if(oldV3){
+      oldV3.name = 'Google reCAPTCHA v3 demo';
+      (d.logs||[]).forEach(l=>{ if(l.site === 'reCAPTCHA v3') l.site = 'Google reCAPTCHA v3 demo' });
+    }
+
+    /* 存档比种子旧 → 把种子里新增的站点补进来（只补一次，用户自己删的不会被反复加回来） */
+    if(oldVer < seedVer){
+      seedProjects.forEach(sp=>{ if(!d.projects.some(p=>p.name===sp.name)) d.projects.push(sp) });
+      d.seedVersion = seedVer;
+    }
+    /* 老存档没有教材进度 → 直接用种子那份 */
+    if(!d.syllabus || !d.syllabus.length) d.syllabus = seedSyl;
+    /* 老存档的站点没有分类 → 按名字补 */
+    d.projects.forEach(p=>{ if(!p.cat) p.cat = CAT[p.name] || '其他' });
     d.projects.forEach(norm);
     d.logs.forEach(l=>{
       if(!l.pid){ const p = d.projects.find(x=>x.name === l.site); if(p) l.pid = p.id }
@@ -512,8 +716,9 @@ function save(){
   timer = setTimeout(()=>{ try{ localStorage.setItem(KEY, JSON.stringify(db)) }catch(e){ toast('保存失败') } }, 250);
 }
 let db = load(), timer = null, scrollTo = null;
-if(!db.tab) db.tab = 'steps';
+if(!db.tab) db.tab = 'syllabus';
 if(!db.compareSel) db.compareSel = [];
+if(!db.cmpDims) db.cmpDims = DEFAULT_DIMS.map(x=>Object.assign({id:uid(), custom:false}, x));
 
 /* ============================================================
    渲染
@@ -521,34 +726,83 @@ if(!db.compareSel) db.compareSel = [];
 function render(){
   document.getElementById('tabs').innerHTML = TABS.map(([k,t])=>
     `<button class="${db.tab===k?'on':''}" onclick="setTab('${k}')">${t}</button>`).join('');
-  const V = {steps:vSteps, concepts:vConcepts, compare:vCompare, params:vParams, links:vLinks}[db.tab] || vSteps;
+  const V = {syllabus:vSyllabus, steps:vSteps, concepts:vConcepts, compare:vCompare, params:vParams, links:vLinks}[db.tab] || vSyllabus;
   document.getElementById('view').innerHTML = V();
   if(scrollTo){ const el=document.getElementById('c-'+scrollTo); if(el) el.scrollIntoView({block:'start'}); scrollTo=null }
 }
 function setTab(t){ db.tab = t; save(); render(); window.scrollTo(0,0) }
 
 /* ============================================================
-   ① 学习步骤
+   ⓪ 教材进度：按官方文档目录，一行一条
    ============================================================ */
+function vSyllabus(){
+  const all = db.syllabus || [];
+  const ok = all.filter(s=>s.st==='✅').length;
+  const doing = all.filter(s=>s.st==='🟡').length;
+  /* 按出现顺序取章节，不写死，以后加新章节自动出现 */
+  const secs = [...new Set(all.map(s=>s.sec))];
+  return `<div class="card">
+    <h2>教材进度 · 按官方文档目录</h2>
+    <p class="hint" style="margin:0 0 8px">点左边的方格切换：⬜ 没学 → 🟡 在学 → ✅ 能自己讲清楚并跑通。右边写「学到哪了 / 卡在哪」。</p>
+    <div class="row" style="gap:14px;font-size:13px">
+      <span>总进度 <b>${ok}/${all.length}</b></span>
+      <span class="hint">在学 ${doing} 条</span>
+      <span class="hint">未学 ${all.length-ok-doing} 条</span>
+    </div>
+  </div>
+  ${secs.map(sec=>{
+    const rows = all.filter(s=>s.sec===sec);
+    const o = rows.filter(r=>r.st==='✅').length;
+    return `<div class="card sylsec">
+      <h3>${esc(sec)} <span class="hint">${o}/${rows.length}</span></h3>
+      ${rows.map(r=>`<div class="sylrow">
+        <span class="sylst ${r.st==='✅'?'ok':r.st==='🟡'?'doing':''}" title="点一下切换状态" onclick="cycleSyl('${r.id}')">${r.st}</span>
+        <span class="sylname">${r.url?`<a href="${r.url}" target="_blank" rel="noopener">${esc(r.name)}</a>`:esc(r.name)}</span>
+        <span class="sylnote"><input data-syl="${r.id}" value="${esc(r.note)}" placeholder="学到哪了 / 卡在哪"></span>
+      </div>`).join('')}
+    </div>`;
+  }).join('')}`;
+}
+function cycleSyl(id){
+  const r = db.syllabus.find(x=>x.id===id);
+  r.st = SYL_CYCLE[(SYL_CYCLE.indexOf(r.st)+1) % SYL_CYCLE.length];
+  save(); render();
+}
+
+/* ============================================================
+   ① 实战站点：按验证码家族分组
+   ============================================================ */
+function grouped(){
+  const m = {};
+  db.projects.forEach(p=>{ const c = p.cat || '其他'; (m[c] = m[c] || []).push(p) });
+  const known = CAT_ORDER.filter(c=>m[c]).map(c=>[c, m[c]]);
+  const extra = Object.keys(m).filter(c=>!CAT_ORDER.includes(c)).map(c=>[c, m[c]]);
+  return known.concat(extra);
+}
+
 function vSteps(){
   return `<div class="card">${matrixHtml()}</div>
-  ${db.projects.map(cardHtml).join('')}
+  ${grouped().map(([c,ps])=>`<div class="cathead"><b>${esc(c)}</b> <span class="hint">· ${ps.length} 个站点</span></div>
+    ${ps.map(cardHtml).join('')}`).join('')}
   <div class="row" style="margin:0 0 14px"><button class="primary" onclick="addProject()">＋ 新建站点</button></div>
   <div class="card">
-    <h2>六步是什么意思</h2>
-    <p class="hint" style="margin:0">① 认出这是哪种验证码 · ② 找到 sitekey 和接口 · ③ 买到 token · ④ 把 token 交出去 · ⑤ 服务端真的接受 · ⑥ 失败时能定位。第 ⑤ 步是 ✅ 才算这个站过关。</p>
+    <h2>两层怎么配合</h2>
+    <p class="hint" style="margin:0">「教材进度」= 按文档章节学，管的是「会不会」；「实战站点」= 按站点练，管的是「跑没跑通」。<br>
+    六步：① 认出这是哪种验证码 · ② 找到 sitekey 和接口 · ③ 买到 token · ④ 把 token 交出去 · ⑤ 服务端真的接受 · ⑥ 失败时能定位。第 ⑤ 步是 ✅ 才算这个站过关。</p>
   </div>`;
 }
 
 function matrixHtml(){
   return `<h2>进度总览 · 点方格切换 ⬜ → ✅ → ⚠️</h2>
-  ${db.projects.map(p=>`
+  ${grouped().map(([c,ps])=>`
+    <div class="hint" style="margin:10px 0 2px">${esc(c)}</div>
+    ${ps.map(p=>`
     <div class="mrow">
       <a class="mname" href="#c-${p.id}" onclick="jump('${p.id}');return false">${esc(p.name)}</a>
       <span class="cells">${p.steps.map((s,i)=>
         `<span class="cell ${s.st==='✅'?'ok':s.st==='⚠️'?'warn':''}" title="${STEPS[i]}" onclick="cycle('${p.id}',${i})">${i+1}</span>`).join('')}</span>
       <span class="hint" style="width:44px;text-align:right">${done(p)}/6</span>
-    </div>`).join('')}
+    </div>`).join('')}`).join('')}
   <div class="hint" style="margin-top:8px">第 5 格 = 服务端真的接受。现在只有 demo 页是绿的。</div>`;
 }
 
@@ -563,7 +817,7 @@ function cardHtml(p){
     </div>
     <div class="pcb">
       <div class="fields">
-        ${fld(p,'url','地址')}${fld(p,'captcha','验证码')}
+        ${catSel(p)}${fld(p,'url','地址')}${fld(p,'captcha','验证码')}
         ${fld(p,'sitekey','sitekey / 参数')}${fld(p,'taskType','任务类型')}
         ${fld(p,'submitField','提交字段')}${fld(p,'result','最近结果')}
         ${fld(p,'scene','适用场景')}
@@ -612,6 +866,12 @@ function logBlock(p){
 function fld(p,k,label){
   return `<div><label class="f">${label}</label><input type="text" data-p="${p.id}" data-k="${k}" value="${esc(p[k])}"></div>`;
 }
+/* 分类下拉：决定这个站点归到哪一组，和教材的「任务类型」对应 */
+function catSel(p){
+  return `<div><label class="f">分类</label><select data-p="${p.id}" data-k="cat">
+    ${CAT_ORDER.map(c=>`<option ${c===(p.cat||'其他')?'selected':''}>${esc(c)}</option>`).join('')}
+  </select></div>`;
+}
 function badge(p){
   if(accepted(p)) return '<span class="b ok">已验证通过</span>';
   if(p.steps.some(s=>s.st==='⚠️')) return '<span class="b warn">'+esc(p.result)+'</span>';
@@ -653,8 +913,13 @@ function siteLinks(str){
 /* ============================================================
    ③ 差异对比：选两个以上站点，自动算共同点和不同点
    ============================================================ */
-const CMP_FIELDS = [['captcha','验证码'],['taskType','任务类型'],['sitekey','sitekey 来源'],
-                    ['submitField','提交字段'],['scene','适用场景'],['result','当前结果']];
+/* 对比维度：key 指向项目字段；custom=true 的维度存在 project.extra 里，随便加 */
+const DEFAULT_DIMS = [
+  {label:'验证码', key:'captcha'}, {label:'任务类型', key:'taskType'},
+  {label:'sitekey 来源', key:'sitekey'}, {label:'提交字段', key:'submitField'},
+  {label:'适用场景', key:'scene'}, {label:'当前结果', key:'result'}
+];
+const dimVal = (p,d) => d.custom ? ((p.extra||{})[d.key]||'') : (p[d.key]||'');
 
 function vCompare(){
   const sel = db.projects.filter(p=>db.compareSel.includes(p.id));
@@ -668,13 +933,26 @@ function vCompare(){
   </div>
   ${sel.length < 2 ? '<div class="card hint">至少选两个站点。</div>' : `
   <div class="card">
-    <h2>逐项对比</h2>
+    <h2>逐项对比 <span class="hint">（格子里的字可以直接改，改的是那个站点的数据）</span></h2>
     <div style="overflow-x:auto">
     <table class="cmptable">
-      <tr><th style="width:110px">维度</th>${sel.map(p=>`<th>${esc(p.name)}</th>`).join('')}</tr>
-      ${CMP_FIELDS.map(([k,label])=>`<tr><td class="hint">${label}</td>${sel.map(p=>`<td>${esc(p[k]||'—')}</td>`).join('')}</tr>`).join('')}
+      <tr><th style="width:150px">维度</th>${sel.map(p=>`<th>${esc(p.name)}</th>`).join('')}</tr>
+      ${db.cmpDims.map(d=>`<tr>
+        <td class="hint">
+          <span class="row" style="gap:4px;flex-wrap:nowrap">
+            <input style="font-size:12.5px" data-dim="${d.id}" data-k="label" value="${esc(d.label)}">
+            <button class="danger" style="padding:1px 6px" onclick="rmDim('${d.id}')">×</button>
+          </span>
+        </td>
+        ${sel.map(p=>`<td><input style="font-size:12.5px" data-cmp-p="${p.id}" data-cmp-k="${d.key}"
+             data-custom="${d.custom?1:0}" value="${esc(dimVal(p,d))}"></td>`).join('')}
+      </tr>`).join('')}
       <tr><td class="hint">六步进度</td>${sel.map(p=>`<td>${p.steps.map(s=>s.st).join('')} <span class="hint">${done(p)}/6</span></td>`).join('')}</tr>
     </table></div>
+    <div class="row" style="margin-top:10px">
+      <button onclick="addDim()">＋ 加一个维度</button>
+      <button onclick="render()">重新归纳</button>
+    </div>
   </div>
   <div class="card">
     <h2>自动归纳</h2>
@@ -683,15 +961,24 @@ function vCompare(){
 }
 function cmpSummary(sel){
   const same = [], diff = [];
-  CMP_FIELDS.forEach(([k,label])=>{
-    const vals = sel.map(p=>String(p[k]||'').trim());
-    if(vals.every(v=>v && v===vals[0])) same.push(`<b>${label}</b>：都是「${esc(vals[0])}」`);
-    else if(vals.some(Boolean)) diff.push(`<b>${label}</b>：${sel.map((p,i)=>`${esc(p.name)} = ${esc(vals[i]||'—')}`).join(' ｜ ')}`);
+  db.cmpDims.forEach(d=>{
+    const vals = sel.map(p=>String(dimVal(p,d)).trim());
+    if(vals.every(v=>v && v===vals[0])) same.push(`<b>${esc(d.label)}</b>：都是「${esc(vals[0])}」`);
+    else if(vals.some(Boolean)) diff.push(`<b>${esc(d.label)}</b>：${sel.map((p,i)=>`${esc(p.name)} = ${esc(vals[i]||'—')}`).join(' ｜ ')}`);
   });
   return `<p class="hint" style="margin:0 0 6px">共同点</p>
   <ul style="margin:0 0 14px 18px;padding:0;font-size:13.5px">${same.map(x=>`<li>${x}</li>`).join('')||'<li class="hint">没有完全相同的项</li>'}</ul>
   <p class="hint" style="margin:0 0 6px">不同点</p>
   <ul style="margin:0 0 0 18px;padding:0;font-size:13.5px">${diff.map(x=>`<li>${x}</li>`).join('')||'<li class="hint">没有差异</li>'}</ul>`;
+}
+function addDim(){
+  const label = prompt('新维度叫什么？（例如：花费、是否隐形、风控强度）','');
+  if(label === null) return;
+  db.cmpDims.push({id:uid(), label:label.trim()||'新维度', key:'x'+uid(), custom:true});
+  save(); render();
+}
+function rmDim(id){
+  db.cmpDims = db.cmpDims.filter(d=>d.id!==id); save(); render();
 }
 function toggleCmp(id,on){
   db.compareSel = on ? db.compareSel.concat([id]) : db.compareSel.filter(x=>x!==id);
@@ -798,7 +1085,7 @@ function delProject(id){
 function addProject(){
   const name = prompt('站点名称：','') || '未命名';
   db.projects.push({id:uid(), name, url:'', captcha:'', sitekey:'', taskType:'', submitField:'',
-                    result:'', scene:'', note:'', code:'', date:today(), steps:STEPS.map(()=>({st:'⬜', how:''}))});
+                    result:'', scene:'', cat:'其他', note:'', code:'', date:today(), steps:STEPS.map(()=>({st:'⬜', how:''}))});
   save(); render();
 }
 function copyCode(id){
@@ -809,9 +1096,28 @@ function copyCode(id){
 /* 输入就地保存，不重绘（重绘会丢焦点） */
 document.addEventListener('input', e=>{
   const el = e.target;
+  if(el.dataset.syl){                       /* 教材条目的备注 */
+    const row = db.syllabus.find(x=>x.id===el.dataset.syl);
+    if(row){ row.note = el.value; save() }
+    return;
+  }
   if(el.dataset.log){
     const row = db.logs.find(l=>l.id===el.dataset.log);
     if(row){ row[el.dataset.k] = el.value; save() }
+    return;
+  }
+  if(el.dataset.dim){
+    const d = db.cmpDims.find(x=>x.id===el.dataset.dim);
+    if(d){ d[el.dataset.k] = el.value; save() }
+    return;
+  }
+  if(el.dataset.cmpP){
+    const p = db.projects.find(x=>x.id===el.dataset.cmpP);
+    if(p){
+      if(el.dataset.custom === '1'){ p.extra[el.dataset.cmpK] = el.value }
+      else { p[el.dataset.cmpK] = el.value }
+      save();
+    }
     return;
   }
   if(el.dataset.c){
@@ -834,6 +1140,11 @@ document.addEventListener('change', e=>{
   if(el.dataset.c && el.tagName === 'SELECT'){
     const row = db[el.dataset.c].find(x=>x.id===el.dataset.id);
     if(row){ row[el.dataset.k] = el.value; save() }
+  }
+  /* 站点的「分类」下拉：改完要重绘，否则分组不会动 */
+  if(el.dataset.p && el.dataset.k && el.tagName === 'SELECT'){
+    const p = db.projects.find(x=>x.id===el.dataset.p);
+    if(p){ p[el.dataset.k] = el.value; save(); render() }
   }
 });
 
@@ -864,9 +1175,11 @@ function importData(){
 }
 
 window.cycle=cycle; window.setStep=setStep; window.jump=jump; window.setTab=setTab;
+window.cycleSyl=cycleSyl;
 window.addLog=addLog; window.rmLog=rmLog; window.delProject=delProject;
 window.copyCode=copyCode; window.exportData=exportData; window.importData=importData;
 window.addProject=addProject; window.addRow=addRow; window.rmRow=rmRow; window.toggleCmp=toggleCmp;
+window.addDim=addDim; window.rmDim=rmDim;
 
 render();
 </script>
