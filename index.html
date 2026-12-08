@@ -26,7 +26,7 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--blue-soft);borde
 label.f{display:block;font-size:12px;color:var(--muted);margin:0 0 3px}
 .fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-button{font:inherit;font-size:13px;padding:6px 11px;border-radius:7px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;white-space:nowrap}
+button{font:inherit;font-size:13px;padding:6px 11px;border-radius:7px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;white-space:nowrap;flex:none}
 button:hover{background:#f6f8fb}
 button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
 button.danger{color:var(--bad);border-color:#f3c9c4}
@@ -82,9 +82,9 @@ details>summary{cursor:pointer;font-size:13px;color:var(--blue);margin-top:12px}
 .sylrow{display:flex;gap:9px;align-items:center;padding:4px 0;border-bottom:1px dashed var(--line)}
 .sylrow:last-child{border-bottom:none}
 .sylst{width:26px;height:22px;flex:none;border-radius:5px;display:flex;align-items:center;justify-content:center;
- font-size:12px;cursor:pointer;border:1px solid var(--line);background:#f7f9fb;user-select:none}
-.sylst.ok{background:var(--ok-soft);border-color:#bfe3d0}
-.sylst.doing{background:var(--warn-soft);border-color:#ecdcb8}
+ font-size:13px;font-weight:600;cursor:pointer;border:1px solid var(--line);background:#f7f9fb;user-select:none;color:transparent}
+.sylst.ok{background:var(--ok-soft);border-color:#bfe3d0;color:var(--ok)}
+.sylst.doing{background:var(--warn-soft);border-color:#ecdcb8;color:var(--warn)}
 .sylst:hover{outline:2px solid var(--blue-soft)}
 .sylname{width:230px;flex:none;font-size:13.5px}
 .sylnote{flex:1;min-width:120px}
@@ -350,9 +350,18 @@ const CODE_CF = full([
 ].join('\n'));
 
 
+/* 对比维度表：seed() 和「差异对比」都要用，所以放在最前面 */
+const DEFAULT_DIMS = [
+  {label:'验证码', key:'captcha'}, {label:'任务类型', key:'taskType'},
+  {label:'sitekey 来源', key:'sitekey'}, {label:'提交字段', key:'submitField'},
+  {label:'适用场景', key:'scene'}, {label:'当前结果', key:'result'}
+];
+
 function seed(){
   /* steps = [{st:'✅|⚠️|⬜', how:'具体怎么做'}]，六步的顺序固定 */
-  const P = (o) => Object.assign({id:uid(), note:'', code:'', date:'', steps:STEPS.map(()=>({st:'⬜', how:''}))}, o);
+  /* extra 必须在这里就给默认值：自定义对比维度会往 p.extra 里写，
+     而首次打开页面时 load() 直接返回 seed()，不会走 norm()，没有 extra 就会报错 */
+  const P = (o) => Object.assign({id:uid(), note:'', code:'', date:'', extra:{}, steps:STEPS.map(()=>({st:'⬜', how:''}))}, o);
   const S = (a) => a.map(x=>typeof x==='string' ? {st:x, how:''} : x);
   const d = {
     projects: [
@@ -743,7 +752,7 @@ function vSyllabus(){
   const secs = [...new Set(all.map(s=>s.sec))];
   return `<div class="card">
     <h2>教材进度 · 按官方文档目录</h2>
-    <p class="hint" style="margin:0 0 8px">点左边的方格切换：⬜ 没学 → 🟡 在学 → ✅ 能自己讲清楚并跑通。右边写「学到哪了 / 卡在哪」。</p>
+    <p class="hint" style="margin:0 0 8px">点左边的方格切换：<b>空</b> 没学 → <b>黄</b> 在学 → <b>绿</b> 能自己讲清楚并跑通。右边写「学到哪了 / 卡在哪」。</p>
     <div class="row" style="gap:14px;font-size:13px">
       <span>总进度 <b>${ok}/${all.length}</b></span>
       <span class="hint">在学 ${doing} 条</span>
@@ -756,7 +765,7 @@ function vSyllabus(){
     return `<div class="card sylsec">
       <h3>${esc(sec)} <span class="hint">${o}/${rows.length}</span></h3>
       ${rows.map(r=>`<div class="sylrow">
-        <span class="sylst ${r.st==='✅'?'ok':r.st==='🟡'?'doing':''}" title="点一下切换状态" onclick="cycleSyl('${r.id}')">${r.st}</span>
+        <span class="sylst ${r.st==='✅'?'ok':r.st==='🟡'?'doing':''}" title="点一下切换状态" onclick="cycleSyl('${r.id}')">${r.st==='✅'?'✓':r.st==='🟡'?'·':''}</span>
         <span class="sylname">${r.url?`<a href="${r.url}" target="_blank" rel="noopener">${esc(r.name)}</a>`:esc(r.name)}</span>
         <span class="sylnote"><input data-syl="${r.id}" value="${esc(r.note)}" placeholder="学到哪了 / 卡在哪"></span>
       </div>`).join('')}
@@ -793,7 +802,7 @@ function vSteps(){
 }
 
 function matrixHtml(){
-  return `<h2>进度总览 · 点方格切换 ⬜ → ✅ → ⚠️</h2>
+  return `<h2>进度总览 · 点方格切换：空 → 绿（完成）→ 黄（有问题）</h2>
   ${grouped().map(([c,ps])=>`
     <div class="hint" style="margin:10px 0 2px">${esc(c)}</div>
     ${ps.map(p=>`
@@ -888,7 +897,7 @@ function vConcepts(){
     ${db.concepts.map(c=>`
       <div class="item">
         <div class="row" style="justify-content:space-between">
-          <b>${esc(c.name)}</b>
+          <b id="cn-${c.id}">${esc(c.name)}</b>
           <button class="danger" style="padding:2px 8px" onclick="rmRow('concepts','${c.id}')">删</button>
         </div>
         <div class="fields" style="margin-top:8px">
@@ -898,7 +907,7 @@ function vConcepts(){
         </div>
         <label class="f" style="margin-top:8px">说明</label>
         <textarea data-c="concepts" data-id="${c.id}" data-k="desc">${esc(c.desc)}</textarea>
-        <div class="hint" style="margin-top:6px">${siteLinks(c.sites)}</div>
+        <div class="hint" style="margin-top:6px" id="cs-${c.id}">${siteLinks(c.sites)}</div>
       </div>`).join('')}
     <button onclick="addRow('concepts')">＋ 加一个概念</button>
   </div>`;
@@ -913,12 +922,8 @@ function siteLinks(str){
 /* ============================================================
    ③ 差异对比：选两个以上站点，自动算共同点和不同点
    ============================================================ */
-/* 对比维度：key 指向项目字段；custom=true 的维度存在 project.extra 里，随便加 */
-const DEFAULT_DIMS = [
-  {label:'验证码', key:'captcha'}, {label:'任务类型', key:'taskType'},
-  {label:'sitekey 来源', key:'sitekey'}, {label:'提交字段', key:'submitField'},
-  {label:'适用场景', key:'scene'}, {label:'当前结果', key:'result'}
-];
+/* 对比维度：key 指向项目字段；custom=true 的维度存在 project.extra 里，随便加
+   ⚠️ 这张表必须定义在 seed() 之前 —— seed() 里要用它，放后面会 TDZ 报错（页面白屏） */
 const dimVal = (p,d) => d.custom ? ((p.extra||{})[d.key]||'') : (p[d.key]||'');
 
 function vCompare(){
@@ -947,17 +952,28 @@ function vCompare(){
         ${sel.map(p=>`<td><input style="font-size:12.5px" data-cmp-p="${p.id}" data-cmp-k="${d.key}"
              data-custom="${d.custom?1:0}" value="${esc(dimVal(p,d))}"></td>`).join('')}
       </tr>`).join('')}
-      <tr><td class="hint">六步进度</td>${sel.map(p=>`<td>${p.steps.map(s=>s.st).join('')} <span class="hint">${done(p)}/6</span></td>`).join('')}</tr>
+      <tr><td class="hint">六步进度</td>${sel.map(p=>`<td>
+        <span class="cells" style="display:inline-flex;vertical-align:middle">${p.steps.map((s,i)=>
+          `<span class="cell ${s.st==='✅'?'ok':s.st==='⚠️'?'warn':''}" title="${STEPS[i]}">${i+1}</span>`).join('')}</span>
+        <span class="hint" style="margin-left:6px">${done(p)}/6</span></td>`).join('')}</tr>
     </table></div>
     <div class="row" style="margin-top:10px">
       <button onclick="addDim()">＋ 加一个维度</button>
+      <button onclick="restoreDims()">↺ 恢复默认维度</button>
       <button onclick="render()">重新归纳</button>
     </div>
   </div>
-  <div class="card">
+  <div class="card" id="cmpSummary">
     <h2>自动归纳</h2>
     ${cmpSummary(sel)}
   </div>`}`;
+}
+/* 只重画「自动归纳」这一块：整页重绘会丢输入焦点 */
+function refreshSummary(){
+  const box = document.getElementById('cmpSummary');
+  if(!box) return;
+  const sel = db.projects.filter(p=>db.compareSel.includes(p.id));
+  box.innerHTML = '<h2>自动归纳</h2>' + cmpSummary(sel);
 }
 function cmpSummary(sel){
   const same = [], diff = [];
@@ -979,6 +995,19 @@ function addDim(){
 }
 function rmDim(id){
   db.cmpDims = db.cmpDims.filter(d=>d.id!==id); save(); render();
+}
+/* 默认维度被删掉后能一键补回来（自定义维度不动） */
+function restoreDims(){
+  DEFAULT_DIMS.forEach(dd=>{
+    if(!db.cmpDims.some(x=>x.key===dd.key)) db.cmpDims.push(Object.assign({id:uid(), custom:false}, dd));
+  });
+  /* 按默认顺序排一遍，自定义的排在后面 */
+  const order = DEFAULT_DIMS.map(d=>d.key);
+  db.cmpDims.sort((a,b)=>{
+    const ia = order.indexOf(a.key), ib = order.indexOf(b.key);
+    return (ia<0?99:ia) - (ib<0?99:ib);
+  });
+  save(); render();
 }
 function toggleCmp(id,on){
   db.compareSel = on ? db.compareSel.concat([id]) : db.compareSel.filter(x=>x!==id);
@@ -1026,7 +1055,7 @@ function vLinks(){
     ${db.links.map(l=>`
       <div class="item">
         <div class="row" style="justify-content:space-between">
-          <b>${esc(l.topic)}</b>
+          <b id="lt-${l.id}">${esc(l.topic)}</b>
           <button class="danger" style="padding:2px 8px" onclick="rmRow('links','${l.id}')">删</button>
         </div>
         <div class="fields" style="margin-top:8px">
@@ -1036,7 +1065,7 @@ function vLinks(){
         </div>
         <label class="f" style="margin-top:8px">解释</label>
         <textarea data-c="links" data-id="${l.id}" data-k="explain">${esc(l.explain)}</textarea>
-        <div class="hint" style="margin-top:6px">${siteLinks(l.sites)}</div>
+        <div class="hint" style="margin-top:6px" id="ls-${l.id}">${siteLinks(l.sites)}</div>
       </div>`).join('')}
     <button onclick="addRow('links')">＋ 加一条关联</button>
   </div>`;
@@ -1048,6 +1077,17 @@ function vLinks(){
 function cf(coll,row,k,label){
   return `<div><label class="f">${label}</label>
     <input type="text" data-c="${coll}" data-id="${row.id}" data-k="${k}" value="${esc(row[k])}"></div>`;
+}
+/* 改「概念名 / 知识点 / 涉及站点」时，卡片标题和站点链接要跟着变，否则标题还是旧的 */
+function refreshRowTitle(coll, row){
+  if(coll === 'concepts'){
+    const t = document.getElementById('cn-'+row.id); if(t) t.textContent = row.name;
+    const s = document.getElementById('cs-'+row.id); if(s) s.innerHTML = siteLinks(row.sites);
+  }
+  if(coll === 'links'){
+    const t = document.getElementById('lt-'+row.id); if(t) t.textContent = row.topic;
+    const s = document.getElementById('ls-'+row.id); if(s) s.innerHTML = siteLinks(row.sites);
+  }
 }
 function addRow(coll){
   if(coll==='concepts') db.concepts.push({id:uid(), name:'新概念', desc:'', sites:'', params:''});
@@ -1108,21 +1148,22 @@ document.addEventListener('input', e=>{
   }
   if(el.dataset.dim){
     const d = db.cmpDims.find(x=>x.id===el.dataset.dim);
-    if(d){ d[el.dataset.k] = el.value; save() }
+    if(d){ d[el.dataset.k] = el.value; save(); refreshSummary() }
     return;
   }
   if(el.dataset.cmpP){
     const p = db.projects.find(x=>x.id===el.dataset.cmpP);
     if(p){
-      if(el.dataset.custom === '1'){ p.extra[el.dataset.cmpK] = el.value }
+      if(el.dataset.custom === '1'){ p.extra = p.extra || {}; p.extra[el.dataset.cmpK] = el.value }
       else { p[el.dataset.cmpK] = el.value }
       save();
+      refreshSummary();          /* 边改边更新「自动归纳」，不用再点按钮 */
     }
     return;
   }
   if(el.dataset.c){
     const row = db[el.dataset.c].find(x=>x.id===el.dataset.id);
-    if(row){ row[el.dataset.k] = el.value; save() }
+    if(row){ row[el.dataset.k] = el.value; save(); refreshRowTitle(el.dataset.c, row) }
     return;
   }
   if(el.dataset.stepHow !== undefined && el.dataset.p){
