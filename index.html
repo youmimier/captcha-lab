@@ -397,6 +397,47 @@ const CODE_CF = full([
 '#   → 得到 tcp://xxx.run.pinggy-free.link:PORT，填 http://xxx:PORT'
 ].join('\n'));
 
+const CODE_TWC = full([
+'# ============ 以下：Thinkware 和解站（hCaptcha 企业版）============',
+'# 和 Steam / Epic 的根本区别：企业版要 rqdata，而且 Cloudflare 是托管挑战（要跑 JS）。',
+'',
+'SITE = "https://twcamerasettlement.pnclassaction.com/"',
+'SITEKEY = "2ae846cc-3076-4dc0-94fa-925e6abe48b6"',
+'',
+'# ① 企业版 rqdata：浏览器 Console 里拿（Python 过不了 Cloudflare）',
+'#    fetch("/Claim/GetHCaptchaRqData?which=openentry").then(r=>r.json())',
+'#    → {enabled:true, rqdata:"v2:...", rqkey:"fc81..."}',
+'',
+'solution = solve({',
+'    "type": "HCaptchaTaskProxyless",   # 30 分；解不出来时换 ProxylessM1',
+'    "websiteURL": SITE,',
+'    "websiteKey": SITEKEY,',
+'    "isInvisible": True,               # 页面调 hcaptcha.execute()，没有勾选框',
+'    "rqdata": RQDATA,                  # 企业版命门，一次一换',
+'    # 不要自己填 userAgent！工单实测：自填 UA 会 ERROR_CAPTCHA_UNSOLVABLE',
+'})',
+'',
+'# ② 提交：字段全部来自 <form id="begin-form">',
+'form = {',
+'    "__RequestVerificationToken": AF,   # 从首页 HTML 正则抠，和 cookie 绑死',
+'    "website": "",                      # 蜜罐字段，必须留空',
+'    "HasSettlementClaimId": "false",    # 选「没有 Claim ID」',
+'    "HCaptchaRqKey": RQKEY,             # ①拿的 rqkey，原样回传',
+'    "ClaimNumber": "",',
+'    "h-captcha-response": TOKEN,',
+'    "g-recaptcha-response": TOKEN,      # 两个都带，无害',
+'}',
+'',
+'# ③ 判据：302 跳转 = 接受；200 + invalid captcha = 被拒',
+'',
+'# ④ Cloudflare 托管挑战（cf-mitigated: challenge）',
+'#    curl / curl_cffi 都过不了，因为要执行 JS。三条路：',
+'#    A. 换节点碰运气（挑战按 IP 信誉触发，不是纯地理封锁）',
+'#    B. 浏览器过挑战 → 偷 cf_clearance + UA → 塞进 session（免费）',
+'#    C. CloudFlareTaskS3（20 分）+ 公网代理（pinggy 隧道）',
+'#    坑：cf_clearance 绑定「出口 IP + User-Agent」，两者都必须一致'
+].join('\n'));
+
 
 /* 对比维度表：seed() 和「差异对比」都要用，所以放在最前面 */
 /* 30 天路线：来自《Python 30 天实战学习系统》第 2–4 页 */
@@ -596,6 +637,19 @@ function seed(){
            {st:'⬜', how:'失败常见：题图有多张、要按顺序点、iframe 层级深'}
          ]),
          note:'hCaptcha 的题图是九宫格，一次可能给多张图，要按题目顺序点。'}),
+
+      P({name:'Thinkware 和解站', url:'https://twcamerasettlement.pnclassaction.com/', captcha:'hCaptcha（企业版 + 隐形）',
+         sitekey:'2ae846cc-3076-4dc0-94fa-925e6abe48b6', taskType:'HCaptchaTaskProxyless + rqdata',
+         submitField:'h-captcha-response + HCaptchaRqKey', result:'token 已拿到（4899 字符），提交待验证', code:CODE_TWC, date:'2026-12-09',
+         steps:S([
+           {st:'✅', how:'Network 筛 captcha → js.hcaptcha.com/1/api.js?render=explicit。render=explicit 意味着页面里没有 data-sitekey，别在 Elements 里白找'},
+           {st:'✅', how:'sitekey 用「同源 fetch 所有 script + UUID 正则」抠出来（藏在 pn-hcaptcha-widget.js）；企业版 rqdata 从 GET /Claim/GetHCaptchaRqData?which=openentry 拿'},
+           {st:'✅', how:'HCaptchaTaskProxyless + isInvisible:true + rqdata。不要自己填 userAgent——工单实测自填 UA 会 ERROR_CAPTCHA_UNSOLVABLE，不传 UA 反而 3/3 成功'},
+           {st:'⚠️', how:'POST /Claim/ClaimForm：__RequestVerificationToken（和 cookie 绑死）/ website（蜜罐留空）/ HasSettlementClaimId / HCaptchaRqKey / h-captcha-response'},
+           {st:'⬜', how:'判据：302 跳转 = 接受；200 + invalid captcha = 被拒（企业版 IP/UA 绑定）'},
+           {st:'✅', how:'Cloudflare 是托管挑战（cf-mitigated: challenge，标题 Just a moment），curl 和 curl_cffi 都过不了。改用浏览器 Console 做 ①②⑤，Python 只负责 ③④'}
+         ]),
+         note:'三道门：Cloudflare 托管挑战 → 企业版 rqdata → hCaptcha 隐形。\n\n① Cloudflare：直连（loc=CN）是硬拦截「Sorry, you have been blocked」；换日本节点后变成托管挑战「Just a moment...」，响应头 cf-mitigated: challenge。curl 和 curl_cffi 都过不了，因为挑战要执行 JS。三条路：A 换节点碰运气（挑战按 IP 信誉触发，我用美国机房 IP 拿到过 200）；B 浏览器过挑战后偷 cf_clearance + UA 塞进 session（免费）；C CloudFlareTaskS3 20 分 + 公网代理。\n\n② 企业版：页面里 window.Model.hCaptchaRqDataUrl = "/Claim/GetHCaptchaRqData"，提交时先 GET ?which=openentry 拿 {enabled, rqdata, rqkey}，再 hcaptcha.setData(widgetId,{rqdata}) + hcaptcha.execute(widgetId)。rqdata 是 v2: 开头的一次性串，exp 约 27 分钟。\n\n③ 表单：ASP.NET，__RequestVerificationToken 和 cookie 绑死，必须同一个 session 先 GET 再 POST。website 是蜜罐，填了就判机器人。\n\n关键教训：cf_clearance 绑定「出口 IP + User-Agent」，curl_cffi 的 impersonate=chrome 发的是 Windows UA，和 macOS 浏览器对不上，所以偷来的 cookie 用不了。\n\n工单结论：这个站 YesCaptcha 能出 token（测试号 3/3 成功，8~25 秒，约 4800 字符），失败是偶发的，不扣点，重试即可。'}),
     ],
     logs: [
       {id:uid(), date:'2026-12-01', site:'Steam', what:'跑通 solve，拿到第一张 P1_ token', result:'成功'},
@@ -606,7 +660,14 @@ function seed(){
       {id:uid(), date:'2026-12-06', site:'Epic Games', what:'GET /id/login 403，卡在 Cloudflare', result:'失败'},
       {id:uid(), date:'2026-12-07', site:'reCAPTCHA v3', what:'findRecaptchaClients 拿到 key 与 action', result:'成功'},
       {id:uid(), date:'2026-12-07', site:'reCAPTCHA v3', what:'RecaptchaV3TaskProxyless 买到 token，提交方式待定', result:'待验证'},
-      {id:uid(), date:'2026-12-06', site:'Cloudflare 5 秒盾', what:'cloudflare.py 跑通，拿到 token', result:'成功'}
+      {id:uid(), date:'2026-12-06', site:'Cloudflare 5 秒盾', what:'cloudflare.py 跑通，拿到 token', result:'成功'},
+      {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'直连 403「Sorry, you have been blocked」，/cdn-cgi/trace 显示 loc=CN', result:'失败'},
+      {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'换日本节点后变成托管挑战「Just a moment...」，cf-mitigated: challenge', result:'失败'},
+      {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'用「同源 fetch 所有 JS + UUID 正则」抠出 sitekey 2ae846cc-…', result:'成功'},
+      {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'浏览器 Console 拿到企业版 rqdata（v2: 开头）和 rqkey', result:'成功'},
+      {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'自填 macOS UA 买 token → ERROR_CAPTCHA_UNSOLVABLE（6 秒失败）', result:'失败'},
+      {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'去掉 userAgent 重试 → 拿到 4899 字符 token，exp 22:45', result:'成功'},
+      {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'浏览器偷 cf_clearance + UA 塞进 curl_cffi，仍 403（TLS 指纹对不上）', result:'失败'}
     ]
   };
   d.logs.forEach(l=>{
@@ -633,7 +694,15 @@ function seed(){
     {id:uid(), name:'分数制', sites:'reCAPTCHA v3', params:'minScore, pageAction',
      desc:'v3 没有通过/不通过，只有 0~1 的 score。判断成功的方式和 v2 完全不同。'},
     {id:uid(), name:'TLS 指纹', sites:'Epic Games, Cloudflare 5 秒盾', params:'',
-     desc:'Cloudflare 拦的是握手指纹而不是 UA。macOS 自带 Python 链接 LibreSSL，指纹不像浏览器，直接 403。'}
+     desc:'Cloudflare 拦的是握手指纹而不是 UA。macOS 自带 Python 链接 LibreSSL，指纹不像浏览器，直接 403。'},
+    {id:uid(), name:'Cloudflare 拦截 vs 挑战', sites:'Thinkware 和解站, Cloudflare 5 秒盾', params:'cf-mitigated',
+     desc:'看标题就能分：Attention Required! + Sorry, you have been blocked = 硬拦截（WAF Block），只能换 IP；Just a moment... = 托管挑战（Challenge），能解。响应头 cf-mitigated: challenge 是铁证。挑战要执行 JS，所以 curl / curl_cffi 一律过不了。'},
+    {id:uid(), name:'cf_clearance 绑定', sites:'Thinkware 和解站', params:'cf_clearance',
+     desc:'Cloudflare 过挑战后发的 cookie，绑定「出口 IP + User-Agent」。换节点、换 UA 都会立刻失效。所以从浏览器偷来的 cookie 塞进 curl_cffi 通常没用——impersonate=chrome 发的是 Windows UA，和 macOS 浏览器对不上。'},
+    {id:uid(), name:'rqdata（企业版）', sites:'Thinkware 和解站', params:'rqdata',
+     desc:'hCaptcha 企业版的一次性凭证，v2: 开头，exp 约 27 分钟。从站点自己的接口拿（这里是 GET /Claim/GetHCaptchaRqData?which=openentry），传给 createTask。不传的话 token 能出来但网站一定不认。'},
+    {id:uid(), name:'自填 UA 的陷阱', sites:'Thinkware 和解站', params:'userAgent',
+     desc:'hCaptcha 任务的 userAgent 字段只接受 GET /useragent 返回的值。自己填一个浏览器 UA 反而会 ERROR_CAPTCHA_UNSOLVABLE——工单实测：自填 macOS Chrome/158 的 6 秒就失败，不传 UA 的 3/3 成功。'}
   ];
 
   d.params = [
@@ -740,7 +809,7 @@ function seed(){
   /* 站点分类：实战层按验证码家族分组，和教材的「任务类型」一一对应 */
   d.projects.forEach(p => { if(!p.cat) p.cat = CAT[p.name] || '其他' });
 
-  d.seedVersion = 3;          /* 存档版本：低于这个数就补新种子 / 跑迁移（见 load） */
+  d.seedVersion = 4;          /* 存档版本：低于这个数就补新种子 / 跑迁移（见 load） */
   d.plan = PLAN_SEED.map(([day,task,accept]) => ({id:uid(), day, task, accept, st:'⬜', note:''}));
   d.daily = [];
   d.special = [];
@@ -753,7 +822,7 @@ function seed(){
 /* ============================================================
    状态与工具
    ============================================================ */
-const KEY = 'yc-lab-v7';
+const KEY = 'yc-lab-v8';
 const STEPS = ['认类型','找参数','买 token','交 token','被接受','排查'];
 const CYCLE = ['⬜','🟡','✅','⚠️'];      /* 空 → 在学 → 完成 → 有问题 */
 const TABS = [['syllabus','教材进度'],['plan','30 天计划'],['steps','实战站点'],['concepts','共同知识'],['compare','差异对比'],['params','参数分析'],['links','知识关联']];
@@ -766,7 +835,8 @@ const CAT = {
   'Google reCAPTCHA v2 demo':'reCAPTCHA v2', 'recaptcha.net demo（备用镜像）':'reCAPTCHA v2',
   'reCAPTCHA v3':'reCAPTCHA v3', 'Google reCAPTCHA v3 demo':'reCAPTCHA v3', 'Netflix':'reCAPTCHA v3',
   'Cloudflare Turnstile':'Turnstile', 'Cloudflare 5 秒盾':'Cloudflare 盾',
-  'reCAPTCHA v2 图像识别':'图像识别', 'hCaptcha 图像识别':'图像识别'
+  'reCAPTCHA v2 图像识别':'图像识别', 'hCaptcha 图像识别':'图像识别',
+  'Thinkware 和解站':'hCaptcha'
 };
 
 const uid = () => Math.random().toString(36).slice(2,9);
