@@ -76,6 +76,19 @@ details>summary{cursor:pointer;font-size:13px;color:var(--blue);margin-top:12px}
 .tabs button{font-size:13.5px;padding:7px 14px}
 .tabs button.on{background:var(--blue);border-color:var(--blue);color:#fff}
 .item{border:1px solid var(--line);border-radius:9px;padding:12px;margin-bottom:10px;background:#fcfdfe}
+.qcard{border:1px solid var(--line);border-radius:9px;padding:12px;margin-bottom:10px;background:#fcfdfe}
+.qh{font-size:13.5px;font-weight:600;margin-bottom:8px;display:flex;gap:8px;align-items:baseline}
+.qid{font:600 11px/1 var(--mono);color:var(--blue);background:var(--blue-soft);padding:3px 6px;border-radius:5px;flex:none}
+.opt{display:flex;gap:8px;align-items:center;font-size:13.5px;padding:5px 8px;border-radius:7px;cursor:pointer}
+.opt:hover{background:#f1f4f8}
+.opt input{width:auto;margin:0}
+.ol{font:600 11.5px/1 var(--mono);color:var(--muted);width:14px;flex:none}
+.opt.right{background:var(--ok-soft);color:var(--ok)}
+.opt.wrong{background:var(--bad-soft);color:var(--bad)}
+.qres{margin-top:8px;padding:9px 11px;border-radius:7px;font-size:13px}
+.qres.ok{background:var(--ok-soft);color:var(--ok)}
+.qres.bad{background:var(--bad-soft);color:var(--bad)}
+.qwhy{margin:6px 0 0;color:var(--ink);font-size:13px;line-height:1.6}
 .plantable{width:100%;border-collapse:collapse;font-size:13px;min-width:640px}
 .plantable th{font-size:11.5px;color:var(--muted);font-weight:500;text-align:left;padding:4px 6px}
 .plantable td{padding:3px 6px;border-top:1px solid var(--line);vertical-align:middle}
@@ -438,7 +451,91 @@ const CODE_TWC = full([
 '#    坑：cf_clearance 绑定「出口 IP + User-Agent」，两者都必须一致'
 ].join('\n'));
 
+const CODE_CITILINK = full([
+'# ============ 以下：Citilink（Turnstile + PerimeterX）============',
+'# 和 dash.cloudflare.com 的根本区别：',
+'#   ① Turnstile 带 action，task 里必须填 pageAction',
+'#   ② token 在表单 body 里，不在请求头',
+'#   ③ 前面还有一层 PerimeterX，纯 requests 一律 406',
+'',
+'SITE = "https://www.citilink.co.id/"',
+'SITEKEY = "0x4AAAAAAD2Y6mBPawLlOxqY"',
+'ACTION = "searchFlightB2C"              # 控制台扫 [data-sitekey] 拿到的',
+'',
+'solution = solve({',
+'    "type": "TurnstileTaskProxyless",   # 25 分',
+'    "websiteURL": "https://www.citilink.co.id",',
+'    "websiteKey": SITEKEY,',
+'    "pageAction": ACTION,               # ← 缺这个就是 403',
+'})',
+'TOKEN = solution["token"]',
+'UA = solution["userAgent"]              # 提交必须用这个 UA',
+'',
+'# ① 提交地址：POST https://www.citilink.co.id/flightsearch',
+'#    Content-Type: application/x-www-form-urlencoded',
+'#    字段名 cf-turnstile-response，在 body 里，不在 header 里',
+'',
+'# ② 站点从 turnstile.getResponse() 取 token，只改隐藏域没用',
+'#    浏览器里要覆盖这个方法：',
+'#    const _get = window.turnstile.getResponse;',
+'#    window.turnstile.getResponse = () => window.__NEWTOKEN || _get();',
+'',
+'# ③ 判据：302 跳到 book2.citilink.co.id/?...&search=true = 通过',
+'#    302 跳回首页 = token 被拒；403 + X-Px = PerimeterX 拦的；406 = 要真浏览器',
+'',
+'# ④ PerimeterX（响应头 Server: PWS、X-Px）',
+'#    curl_cffi impersonate=chrome 也过不了，必须真 Chrome + 反检测 + 印尼住宅 IP',
+'#    --disable-blink-features=AutomationControlled',
+'#    navigator.webdriver 覆盖成 undefined',
+].join('\n'));
 
+
+const CODE_FC = full([
+'# ============ 以下：FunCaptcha 箭头题（图像识别型，不是 token 型）============',
+'# 和前面所有站的根本区别：',
+'#   ① FunCaptchaClassification 只告诉你「点第几张」，不返回 token',
+'#   ② 所以必须有一个真浏览器，你自己去点',
+'#   ③ 传的必须是 Arkose 下发的原始题图，不能截图',
+'',
+'def classify(image_b64, question):',
+'    r = requests.post(f"{API}/createTask", json={',
+'        "clientKey": CLIENT_KEY,',
+'        "task": {',
+'            "type": "FunCaptchaClassification",   # 3 分，同步',
+'            "image": image_b64,                   # 不带 data: 前缀',
+'            "question": question,                 # 英文原题，一字不差',
+'        },',
+'    }, timeout=60)',
+'    d = r.json()',
+'    if d.get("errorId"):',
+'        raise RuntimeError(d["errorCode"])',
+'    return d["solution"], d["taskId"]             # 同步，直接有 solution',
+'',
+'# 原图怎么拿：左右两个 img 共用同一个 blob（1000x400 拼图）',
+'#   fetch(blob:) 被 CSP 挡（TypeError: Failed to fetch）→ 用 canvas',
+'JS = """async () => {',
+'  const el = document.querySelector(".key-frame-image");',
+'  const bg = getComputedStyle(el).backgroundImage;',
+'  const url = bg.slice(5, -2);          // 去掉 url(" 和 ")',
+'  const img = new Image(); img.src = url; await img.decode();',
+'  const c = document.createElement("canvas");',
+'  c.width = img.naturalWidth; c.height = img.naturalHeight;',
+'  c.getContext("2d").drawImage(img, 0, 0);',
+'  return c.toDataURL("image/jpeg", 0.95);',
+'}"""',
+'',
+'# 题目用 h2 的完整文字，不是左边角标 #key-frame-text',
+'#   错：Top face icons',
+'#   对：Match the icons on the left with the icons on the top faces of the dice',
+'',
+'# 操作：objects 从 0 开始，先读 .pip.active 知道当前第几张',
+'#   presses = (target - active) % pip_n',
+'',
+'# 成功判断：不能靠 token（通过后 enforcement frame 被销毁）',
+'#   POST /fc/ca/ 返回 {"solved":true}   ← 最可靠',
+'#   或页面出现 Verification complete!',
+].join('\n'));
+/* 30 天路线：来自《Python 30 天实战学习系统》第 2–4 页 */
 /* 对比维度表：seed() 和「差异对比」都要用，所以放在最前面 */
 /* 30 天路线：来自《Python 30 天实战学习系统》第 2–4 页 */
 const PLAN_SEED = [
@@ -492,6 +589,8 @@ const SPECIAL_FIELDS = [
  ['root','排查过程 / 根因判断'],['fix','修复方案 / 验证结果'],['newknow','新知识 / 尚未确认的问题'],
  ['next','下一步行动']
 ];
+
+const QUIZ = [{"id": "q01", "sec": "A 流程", "q": "createTask 的作用是什么？", "o": ["查询任务结果", "提交任务并拿到 taskId", "获取账户余额", "获取官方 UA"], "a": 1, "why": "createTask 是入口：把 type/websiteURL/websiteKey 等参数交给平台，返回 taskId，后续用它查结果。"}, {"id": "q02", "sec": "A 流程", "q": "getTaskResult 返回 status=processing 时应该做什么？", "o": ["立刻重新 createTask", "继续等待并再次轮询", "判定失败并退款", "换一个任务类型"], "a": 1, "why": "processing 表示还在解，继续按 5 秒间隔轮询即可；重复 createTask 会多花 points。"}, {"id": "q03", "sec": "A 流程", "q": "文档建议的轮询间隔是多少？", "o": ["1 秒", "5 秒", "30 秒", "60 秒"], "a": 1, "why": "5 秒。1 秒一次是无效请求，服务端还没算完，只会浪费配额。"}, {"id": "q04", "sec": "A 流程", "q": "token 的有效期大约多久？", "o": ["10 秒", "60 秒", "120 秒", "24 小时"], "a": 2, "why": "约 120 秒，文档建议 60 秒内提交。"}, {"id": "q05", "sec": "A 流程", "q": "同一张 token 可以提交几次？", "o": ["无限次", "2 次", "1 次", "取决于站点"], "a": 2, "why": "一次性凭证，第二次必然失败，要重新 createTask。"}, {"id": "q06", "sec": "A 流程", "q": "任务返回 ERROR_CAPTCHA_UNSOLVABLE 时，points 会怎样？", "o": ["照扣", "自动退还", "扣一半", "需要手动申请"], "a": 1, "why": "失败和超时的任务会自动退分，这是文档明确写的。"}, {"id": "q07", "sec": "A 流程", "q": "为什么不能先买好 token 放着，等会儿再用？", "o": ["平台会封号", "token 120 秒就过期", "token 会绑定 IP", "站点会换 sitekey"], "a": 1, "why": "token 是短时效一次性凭证，放着不用等于白花 points。"}, {"id": "q08", "sec": "A 流程", "q": "一个站点要连续过两次验证码，需要买几张 token？", "o": ["1 张", "2 张", "看情况", "平台自动复用"], "a": 1, "why": "每张 token 只能用一次，两次验证就要两次 createTask。"}, {"id": "q09", "sec": "A 流程", "q": "拿到 token 之后第一件事应该做什么？", "o": ["保存到文件", "立刻提交给目标站", "再买一张备用", "解码看内容"], "a": 1, "why": "120 秒很短，先提交；保存和记录可以之后补。"}, {"id": "q10", "sec": "A 流程", "q": "判断「这次验证码过了」的依据是什么？", "o": ["errorId 为 0", "拿到了 token", "目标站返回成功标志", "HTTP 200"], "a": 2, "why": "errorId=0 只说明买票成功；是否被接受要看目标站的返回。"}, {"id": "q11", "sec": "B 参数", "q": "websiteURL 应该填什么？", "o": ["验证码厂商的域名", "出现验证码的那个页面地址", "目标站的首页", "API 接口地址"], "a": 1, "why": "填出现验证码的页面本身，不是 hcaptcha.com 之类的厂商域名。"}, {"id": "q12", "sec": "B 参数", "q": "websiteURL 填成 hcaptcha.com 会怎样？", "o": ["更快", "token 与目标站对不上", "平台自动纠正", "不影响"], "a": 1, "why": "平台会去解厂商自己的页面，签出来的 token 目标站不认。"}, {"id": "q13", "sec": "B 参数", "q": "websiteKey 是什么？", "o": ["站点的 sitekey", "用户的 clientKey", "任务 ID", "会话 cookie"], "a": 0, "why": "websiteKey 就是 sitekey，标识「哪个站点的验证码」。"}, {"id": "q14", "sec": "B 参数", "q": "websiteURL 的域名和 websiteKey 不匹配，会报什么错？", "o": ["ERROR_ZERO_BALANCE", "ERROR_RECAPTCHA_INVALID_DOMAIN", "ERROR_CAPTCHA_UNSOLVABLE", "ERROR_KEY_DOES_NOT_EXIST"], "a": 1, "why": "域名不匹配有专门的错误码 INVALID_DOMAIN。"}, {"id": "q15", "sec": "B 参数", "q": "userAgent 参数只接受哪个值？", "o": ["任意 Chrome UA", "GET /useragent 的返回值", "浏览器当前的 UA", "留空即可"], "a": 1, "why": "文档明确：只接受 /useragent 返回的那个值。"}, {"id": "q16", "sec": "B 参数", "q": "提交 token 时应该用哪个 UA？", "o": ["自己写死的 Chrome UA", "请求时发给平台的 UA", "getTaskResult 返回的 userAgent", "随便"], "a": 2, "why": "文档原话：even if it differs from the one you sent。"}, {"id": "q17", "sec": "B 参数", "q": "isInvisible 什么时候必须加？", "o": ["所有 hCaptcha", "页面没有勾选框的隐形验证码", "reCAPTCHA v3", "Turnstile"], "a": 1, "why": "隐形验证码必须显式声明，否则按可见去申请，token 站点不认。"}, {"id": "q18", "sec": "B 参数", "q": "隐形验证码不加 isInvisible 会怎样？", "o": ["报错退出", "token 站点不认", "多扣 points", "自动变成可见"], "a": 1, "why": "不会报错，但签出来的 token 与站点预期不符，提交失败。"}, {"id": "q19", "sec": "B 参数", "q": "pageAction 是哪个任务类型专用的？", "o": ["HCaptchaTaskProxyless", "NoCaptchaTaskProxyless", "RecaptchaV3TaskProxyless", "TurnstileTaskProxyless"], "a": 2, "why": "v3 专用，对应页面 grecaptcha.execute(key,{action}) 里的 action。"}, {"id": "q20", "sec": "B 参数", "q": "minScore 的作用是什么？", "o": ["限制并发", "低于该分数自动重试", "设置超时", "指定代理"], "a": 1, "why": "v3 专用，是要求的最低分。"}, {"id": "q21", "sec": "B 参数", "q": "rqdata 在什么场景需要？", "o": ["普通 hCaptcha", "hCaptcha 企业版", "reCAPTCHA v2", "图片码"], "a": 1, "why": "企业版 hCaptcha 常需要，一般在加载验证码的请求里能找到。"}, {"id": "q22", "sec": "B 参数", "q": "HCaptchaTaskProxyless 和 HCaptchaTask 的主要区别是？", "o": ["任务类型不同", "前者用平台 IP，后者用你自己的代理", "后者更快", "前者更便宜"], "a": 1, "why": "Proxyless 用平台 IP（30 points）；带代理的用你的 IP（15 points）。"}, {"id": "q23", "sec": "B 参数", "q": "什么情况下必须用带代理的 HCaptchaTask？", "o": ["站点校验解票 IP 与提交 IP 一致", "余额不足", "需要更快", "站点是隐形的"], "a": 0, "why": "IP 不一致会被判为伪造，这时必须让解票和提交走同一个出口 IP。"}, {"id": "q24", "sec": "B 参数", "q": "respKey 什么时候要一起提交？", "o": ["永远要", "返回了就一起交", "只有 v3 要", "只有 Turnstile 要"], "a": 1, "why": "有些站点要求 token 之外再带 respKey，返回了就带上。"}, {"id": "q25", "sec": "B 参数", "q": "Steam 的 sitekey 从哪来？", "o": ["HTML 里写死", "refreshcaptcha 接口按会话下发", "固定不变", "从 cookie 里读"], "a": 1, "why": "由接口下发且随会话变化，必须用本次返回的那个去买 token。"}, {"id": "q26", "sec": "C 识别", "q": "页面上有 I'm not a robot 勾选框，最可能是？", "o": ["reCAPTCHA v3", "reCAPTCHA v2 或 hCaptcha 可见版", "Turnstile", "图片码"], "a": 1, "why": "有勾选框就是可见版 v2 或 hCaptcha，具体看 iframe 域名。"}, {"id": "q27", "sec": "C 识别", "q": "页面完全没有勾选框，怎么区分隐形 hCaptcha 和 v3？", "o": ["看页面颜色", "看网络请求里的域名和 JS 调用", "看状态码", "看有没有 cookie"], "a": 1, "why": "有 hcaptcha.com 请求是 hCaptcha；有 recaptcha/api.js?render= 且调 grecaptcha.execute 是 v3。"}, {"id": "q28", "sec": "C 识别", "q": "Turnstile 的 sitekey 有什么明显特征？", "o": ["以 6L 开头", "以 0x 开头", "是 UUID", "以 P1_ 开头"], "a": 1, "why": "0x 开头是 Turnstile 的典型特征。"}, {"id": "q29", "sec": "C 识别", "q": "Cloudflare 5 秒盾和 Turnstile 的本质区别是？", "o": ["没有区别", "前者整页拦截，后者是页面里的组件", "前者更便宜", "后者不需要 token"], "a": 1, "why": "5 秒盾是整页 challenge，Turnstile 是嵌在页面里的组件。"}, {"id": "q30", "sec": "C 识别", "q": "判断一个站用 hCaptcha 还是 reCAPTCHA，最直接的方法是？", "o": ["看页面颜色", "看 iframe 的 src 域名", "看响应时间", "看有没有 HTTPS"], "a": 1, "why": "iframe src 里直接写着 hcaptcha.com 或 google.com/recaptcha。"}, {"id": "q31", "sec": "C 识别", "q": "Steam refreshcaptcha 返回 type=3 表示？", "o": ["图片码", "reCAPTCHA", "hCaptcha", "Turnstile"], "a": 2, "why": "1=图片码，2=reCAPTCHA，3=hCaptcha。"}, {"id": "q32", "sec": "C 识别", "q": "图片字母验证码用哪个任务类型？", "o": ["HCaptchaTaskProxyless", "ImageToTextTaskOcrBase", "NoCaptchaTaskProxyless", "TurnstileTaskProxyless"], "a": 1, "why": "图片码用 OCR 类任务，约 2 points，同步返回。"}, {"id": "q33", "sec": "C 识别", "q": "一个站同时有 Cloudflare 和 hCaptcha，应该先解决哪个？", "o": ["hCaptcha", "Cloudflare", "同时", "无所谓"], "a": 1, "why": "Cloudflare 是外层门，过不了连页面都拿不到，先买 token 是白花。"}, {"id": "q34", "sec": "C 识别", "q": "reCAPTCHA v3 的页面特征是什么？", "o": ["有勾选框", "有九宫格", "无任何交互，JS 里调 grecaptcha.execute", "整页跳转"], "a": 2, "why": "v3 完全无感，靠 JS 在后台打分。"}, {"id": "q35", "sec": "C 识别", "q": "hCaptcha 企业版通常需要额外带什么参数？", "o": ["pageAction", "rqdata", "minScore", "proxyType"], "a": 1, "why": "企业版常需要 rqdata，在加载验证码的请求里找。"}, {"id": "q36", "sec": "C 识别", "q": "Turnstile 用哪个任务类型？", "o": ["HCaptchaTaskProxyless", "TurnstileTaskProxyless", "NoCaptchaTaskProxyless", "CloudFlareTaskProxyless"], "a": 1, "why": "Turnstile 有专门的任务类型。"}, {"id": "q37", "sec": "C 识别", "q": "reCAPTCHA v3 用哪个任务类型？", "o": ["NoCaptchaTaskProxyless", "RecaptchaV3TaskProxyless", "HCaptchaTaskProxyless", "RecaptchaV3EnterpriseTask"], "a": 1, "why": "v3 用 RecaptchaV3TaskProxyless；企业版另有 Enterprise 型号。"}, {"id": "q38", "sec": "D 提交", "q": "requests 里 data= 和 json= 的区别是？", "o": ["没有区别", "前者发表单编码，后者发 JSON", "后者更快", "前者只能发字符串"], "a": 1, "why": "data= 是 application/x-www-form-urlencoded，json= 是 application/json。"}, {"id": "q39", "sec": "D 提交", "q": "g-recaptcha-response、h-captcha-response、captcha_text 三者的关系是？", "o": ["完全不同", "异名同义，都是 token 落点", "同名不同义", "只有第一个有效"], "a": 1, "why": "名字不同、作用相同，必须按目标站的实际字段名填。"}, {"id": "q40", "sec": "D 提交", "q": "提交后 HTTP 返回 200，能说明验证通过了吗？", "o": ["能", "不能，要看业务返回", "看情况", "只有 v3 能"], "a": 1, "why": "200 只是 HTTP 层成功，业务层可能返回 success:0。"}, {"id": "q41", "sec": "D 提交", "q": "reCAPTCHA v2 演示页的通过判据是什么？", "o": ["状态码 200", "返回页面里出现 Success / 验证成功", "拿到 token", "没有报错"], "a": 1, "why": "要看页面内容，不是状态码。"}, {"id": "q42", "sec": "D 提交", "q": "reCAPTCHA v3 的通过判据是什么？", "o": ["页面提示成功", "显示出 score 数字或接口无 captcha 错误", "状态码 200", "token 长度"], "a": 1, "why": "v3 没有通过/不通过，只有分数。"}, {"id": "q43", "sec": "D 提交", "q": "Steam 提交成功的判据是什么？", "o": ["success: 1", "success: 101", "HTTP 200", "拿到 gid"], "a": 0, "why": "success=1 才是通过；101 是 token 未被接受。"}, {"id": "q44", "sec": "D 提交", "q": "Steam 提交时除了 token 还必须带什么？", "o": ["init_id", "captchagid（= gid）", "guest", "elang"], "a": 1, "why": "captchagid 把 token 和本次验证码会话绑定，缺了就对不上。"}, {"id": "q45", "sec": "D 提交", "q": "Epic 登录前必须先拿到什么？", "o": ["sid", "XSRF-TOKEN cookie", "cf_clearance", "h-captcha-response"], "a": 1, "why": "双提交模式：cookie 里的 XSRF-TOKEN 解码后放进 X-XSRF-TOKEN 请求头。"}, {"id": "q46", "sec": "D 提交", "q": "为什么 Steam 的 gid、token、cookie 必须来自同一个 Session？", "o": ["为了快", "服务端按会话校验，换会话就失效", "节省 points", "避免被封"], "a": 1, "why": "gid 是服务端按会话下发的，token 也是针对那次会话签的。"}, {"id": "q47", "sec": "D 提交", "q": "Turnstile 返回的 token 字段名是？", "o": ["gRecaptchaResponse", "token", "respKey", "solution"], "a": 1, "why": "Turnstile 用 token，不是 gRecaptchaResponse，这是最容易踩的坑。"}, {"id": "q48", "sec": "D 提交", "q": "提交地址和 websiteURL 必须满足什么关系？", "o": ["可以任意", "必须同域", "必须同一个路径", "必须不同域"], "a": 1, "why": "不同域会被判为「给别的站签的」，直接拒收。"}, {"id": "q49", "sec": "D 提交", "q": "返回了 respKey 但没提交，可能的结果是？", "o": ["没影响", "站点校验失败", "多扣分", "token 失效"], "a": 1, "why": "有些站点要求 token + respKey 一起校验。"}, {"id": "q50", "sec": "E 错误码", "q": "Steam 返回 success: 101 是什么意思？", "o": ["成功", "token 未被接受", "邮箱无效", "账号已存在"], "a": 1, "why": "token 签出来了但 Steam 不认，常见原因是 IP/UA/会话不一致。"}, {"id": "q51", "sec": "E 错误码", "q": "返回 409 csrf_token_invalid 说明问题在哪一层？", "o": ["token 层", "CSRF 层", "Cloudflare 层", "DNS 层"], "a": 1, "why": "请求到了后端但没带或带错 X-XSRF-TOKEN，和 token 无关。"}, {"id": "q52", "sec": "E 错误码", "q": "403 且 cookies 里只有 __cf_bm，说明什么？", "o": ["token 过期", "被 Cloudflare 拦在门外", "余额不足", "sitekey 错"], "a": 1, "why": "__cf_bm 是 Cloudflare 的机器人管理 cookie，说明连页面都没拿到。"}, {"id": "q53", "sec": "E 错误码", "q": "ERROR_RECAPTCHA_INVALID_SITEKEY 和 ERROR_INVALID_KEY_TYPE 的区别是？", "o": ["完全一样", "前者 key 本身无效，后者 key 属于另一种验证码", "前者是余额问题", "后者是网络问题"], "a": 1, "why": "INVALID_SITEKEY 是 key 无效（抄错或类型不配）；INVALID_KEY_TYPE 是类型不匹配。"}, {"id": "q54", "sec": "E 错误码", "q": "拿到 ERROR_ZERO_BALANCE 应该做什么？", "o": ["重试", "充值", "换 sitekey", "换 UA"], "a": 1, "why": "余额不足，先 getBalance 确认再充值。"}, {"id": "q55", "sec": "E 错误码", "q": "ERROR_CAPTCHA_UNSOLVABLE 会扣 points 吗？", "o": ["会", "不会，自动退还", "扣一半", "看情况"], "a": 1, "why": "失败和超时的任务自动退分。"}, {"id": "q56", "sec": "E 错误码", "q": "任务一直 processing 超过 3 分钟，可能的原因是？", "o": ["余额不足", "站点风控严或该任务类型通过率差", "sitekey 错", "网络断了"], "a": 1, "why": "可以换 M1 变体或带代理的型号再试。"}, {"id": "q57", "sec": "E 错误码", "q": "提交后返回「验证码错误」，但 token 是刚买的，第一步该查什么？", "o": ["换站点", "字段名是否与抓包一致", "充值", "换任务类型"], "a": 1, "why": "字段名错是最常见的，其次是格式（表单 vs JSON）。"}, {"id": "q58", "sec": "E 错误码", "q": "「API 调用成功」和「目标网站通过」的区别是？", "o": ["一回事", "前者只说明买到票，后者才是票被认了", "后者更便宜", "前者更慢"], "a": 1, "why": "errorId=0 只是买票成功，是否被接受要看目标站返回。"}, {"id": "q59", "sec": "E 错误码", "q": "ERROR_KEY_DOES_NOT_EXIST 说明什么？", "o": ["sitekey 错", "clientKey 错或没设置", "余额不足", "任务超时"], "a": 1, "why": "clientKey 不存在，通常是环境变量没设或抄错。"}, {"id": "q60", "sec": "E 错误码", "q": "ERROR_DOMAIN_NOT_ALLOWED 说明什么？", "o": ["域名不匹配", "该站点不被支持", "余额不足", "token 过期"], "a": 1, "why": "平台不支持这个站点，可以换任务类型或联系支持。"}, {"id": "q61", "sec": "E 错误码", "q": "缓存类错误（如 INVALID_SITEKEY）重发一次会变吗？", "o": ["会变", "不会，同样参数返回同样错误", "看运气", "会退分"], "a": 1, "why": "这类错误由请求参数决定，重发结果一样，必须改参数。"}, {"id": "q62", "sec": "F 网络", "q": "同一个 URL 浏览器能打开、requests 返回 403，最可能的原因是？", "o": ["DNS 问题", "TLS/JA3 指纹不匹配", "余额不足", "cookie 过期"], "a": 1, "why": "服务端识别出「这不是浏览器」，常见于 Cloudflare。"}, {"id": "q63", "sec": "F 网络", "q": "JA3 指纹是什么？", "o": ["一种 cookie", "根据 TLS 握手参数算出的指纹", "一种 UA", "一种加密算法"], "a": 1, "why": "服务端用它判断客户端是不是真浏览器。"}, {"id": "q64", "sec": "F 网络", "q": "为什么 macOS 自带 Python 容易被 Cloudflare 拦？", "o": ["版本太旧", "链接 LibreSSL，握手特征不像浏览器", "没有装 requests", "网络慢"], "a": 1, "why": "LibreSSL 的 TLS 特征和 Chrome 差很远。"}, {"id": "q65", "sec": "F 网络", "q": "curl_cffi 的 impersonate=\"chrome\" 做了什么？", "o": ["改 UA", "用 BoringSSL 复刻 Chrome 的握手参数", "换 IP", "加速请求"], "a": 1, "why": "它复刻的是 TLS 层特征，不只是 UA。"}, {"id": "q66", "sec": "F 网络", "q": "curl_cffi 能过 Cloudflare 的哪一层？", "o": ["两层都能", "只能过 TLS 指纹层，过不了 JS challenge", "只能过 JS challenge", "都过不了"], "a": 1, "why": "需要执行 JS 的 challenge（cf_clearance）它过不去。"}, {"id": "q67", "sec": "F 网络", "q": "Cloudflare challenge 页面的典型特征是？", "o": ["空白页", "标题 Just a moment...，状态 403/503", "JSON 报错", "跳转首页"], "a": 1, "why": "整页拦截，cookie 里会出现 cf_clearance。"}, {"id": "q68", "sec": "F 网络", "q": "requests.Session() 的主要作用是？", "o": ["加速", "自动保存并回传 cookie，保持会话", "设置超时", "解析 JSON"], "a": 1, "why": "验证码链路里 cookie/gid/token 必须同源。"}, {"id": "q69", "sec": "F 网络", "q": "请求不设 timeout 有什么风险？", "o": ["没影响", "网络一抖就永久挂住", "会被封 IP", "扣更多分"], "a": 1, "why": "生产环境必须设，否则脚本卡死。"}, {"id": "q70", "sec": "F 网络", "q": "站点校验 IP 一致性时，应该怎么做？", "o": ["换 UA", "让解票和提交走同一个出口 IP", "多买几张 token", "换任务类型"], "a": 1, "why": "用带代理的任务类型，提交也走同一个代理。"}, {"id": "q71", "sec": "F 网络", "q": "为什么说「浏览器能开」不等于「脚本能开」？", "o": ["浏览器更快", "浏览器有完整 TLS 指纹、JS 执行和 cookie 行为", "脚本没装库", "浏览器有代理"], "a": 1, "why": "反爬检测的是这些综合特征。"}, {"id": "q72", "sec": "G 工程", "q": "HCaptchaTaskProxyless 的单价大约是？", "o": ["2 points", "15 points", "30 points", "50 points"], "a": 2, "why": "30 points/次；带代理的 HCaptchaTask 是 15。"}, {"id": "q73", "sec": "G 工程", "q": "RecaptchaV3TaskProxyless 的单价大约是？", "o": ["10 points", "20 points", "30 points", "40 points"], "a": 1, "why": "20 points/次。"}, {"id": "q74", "sec": "G 工程", "q": "TurnstileTaskProxyless 的单价大约是？", "o": ["15 points", "20 points", "25 points", "30 points"], "a": 2, "why": "25 points/次。"}, {"id": "q75", "sec": "G 工程", "q": "调试阶段怎么做到 0 成本？", "o": ["直接跑正式脚本", "先跑免费接口和 probe", "买最便宜的任务", "用别人的 key"], "a": 1, "why": "getBalance、/useragent、GET 页面都是免费的。"}, {"id": "q76", "sec": "G 工程", "q": "clientKey 应该放在哪里？", "o": ["写进代码", "环境变量", "提交到仓库", "发给同事"], "a": 1, "why": "写进代码会随仓库、截图、聊天泄露。"}, {"id": "q77", "sec": "G 工程", "q": "为什么建议先 probe 再花钱？", "o": ["更快", "链路问题会伪装成 token 问题，白花 points", "平台要求", "省流量"], "a": 1, "why": "先确认会话、CSRF、字段名，再买 token。"}, {"id": "q78", "sec": "G 工程", "q": "把 solve 和 submit 分成两段的好处是？", "o": ["代码更短", "可以先验证链路再花钱", "运行更快", "不用 token"], "a": 1, "why": "合在一起时，链路问题会被误判成 token 问题。"}, {"id": "q79", "sec": "G 工程", "q": "学习记录里最该记的是哪几项？", "o": ["运行时间", "站点、验证码类型、sitekey 来源、任务类型、提交字段、实际返回、根因", "代码行数", "文件大小"], "a": 1, "why": "这些是下次能直接复用的信息。"}, {"id": "q80", "sec": "H 场景", "q": "拿到一个陌生站点，第一步应该做什么？", "o": ["直接买 token", "打开页面看有没有验证码、是什么类型", "先写提交代码", "先充值"], "a": 1, "why": "先识别，再决定任务类型和成本。"}, {"id": "q81", "sec": "H 场景", "q": "token 能拿到但提交总失败，排查顺序应该是？", "o": ["先换站点", "字段名 → 格式 → UA → 时效 → 会话 → 域名", "先充值", "先换任务类型"], "a": 1, "why": "从最可能、最容易验证的开始。"}, {"id": "q82", "sec": "H 场景", "q": "客户要求每天过 1000 次，先确认什么？", "o": ["先写代码", "单次成本、通过率、是否需要代理、重试策略、合规授权", "先买服务器", "先做 UI"], "a": 1, "why": "成本和通过率决定方案是否可行。"}, {"id": "q83", "sec": "H 场景", "q": "从 v2 迁移到 v3，哪些必须重写？", "o": ["call/solve 全部重写", "任务类型、参数、提交方式、成功判据", "什么都不用改", "只要改 UA"], "a": 1, "why": "v3 没有提交按钮，判据也从「提示」变成「score」。"}, {"id": "q84", "sec": "H 场景", "q": "从可见 hCaptcha 迁移到隐形 hCaptcha，要改什么？", "o": ["什么都不用改", "任务参数加 isInvisible", "换任务类型", "换 sitekey"], "a": 1, "why": "任务类型不变，但要声明隐形。"}, {"id": "q85", "sec": "H 场景", "q": "企业版 hCaptcha 和普通版最大的差别是？", "o": ["更便宜", "常需要 rqdata，且校验更严", "不需要 sitekey", "不需要 token"], "a": 1, "why": "企业版对环境和参数要求更高。"}, {"id": "q86", "sec": "H 场景", "q": "估算成本时，最该先确认的数字是？", "o": ["代码行数", "单次 points 和预计次数", "服务器配置", "网络带宽"], "a": 1, "why": "points × 次数就是预算。"}, {"id": "q87", "sec": "H 场景", "q": "做这类集成时，合规上最需要注意什么？", "o": ["速度", "只测有授权的系统，不记录密钥和隐私", "代码风格", "注释多少"], "a": 1, "why": "越权测试和泄露凭据都是硬伤。"}];
 
 const DEFAULT_DIMS = [
   {label:'验证码', key:'captcha'}, {label:'任务类型', key:'taskType'},
@@ -638,6 +737,20 @@ function seed(){
          ]),
          note:'hCaptcha 的题图是九宫格，一次可能给多张图，要按题目顺序点。'}),
 
+      /* ---- 12-12：FunCaptcha 箭头题，图像识别型，8/8 通过 ---- */
+      P({name:'FunCaptcha 箭头题', url:'https://demo.omocaptcha.com/', captcha:'FunCaptcha（Arkose Labs）',
+         sitekey:'CDB38584-ABDB-4342-BCED-6F5067CBC8DC（demo 站 num1）', taskType:'FunCaptchaClassification + Playwright',
+         submitField:'在浏览器里点，不走表单', result:'8/8 通过（solved:true）', code:CODE_FC, date:'2026-12-12',
+         steps:S([
+           {st:'✅', how:'demo 站 6 个 pkey 写在源码 capData.funcap 里；iframe 地址 = iframe.arkoselabs.com/<PKEY>/index.html?mkt=fi。mkt=fi 是芬兰语，要去掉并加 language=en，否则题目变芬兰语，API 报 ERROR_UNKNOWN_QUESTION'},
+           {st:'✅', how:'题目在 h2（Match the icons on the left with the icons on the top faces of the dice），不是左边角标 #key-frame-text（Top face icons）。末尾 (1 of 1) 轮次标记去掉'},
+           {st:'✅', how:'原图不能截图！左右两个 img 共用同一个 blob（1000x400 拼图）。fetch(blob:) 被 CSP 挡，改用 new Image() + canvas + toDataURL()。截图会让 confidences 全变 0'},
+           {st:'✅', how:'FunCaptchaClassification 3 分同步。objects 从 0 开始；先读 .pip.active 知道当前第几张，按 (target - active) % pip_n 次右箭头'},
+           {st:'✅', how:'判据：POST /fc/ca/ 返回 {"solved":true}，或页面出现 Verification complete!。不能靠 token——通过后 enforcement frame 被销毁，读不到'},
+           {st:'✅', how:'失败排查：confidences 个数 != 候选数（.pip 数量）= 图传错了；按完读 .pip.active 确认到位再提交，别只 sleep 1.2 秒'}
+         ]),
+         note:'图像识别型 vs token 型：\n· token 型（hCaptcha / reCAPTCHA / Turnstile / CloudFlare）——API 给你一串 token，塞进表单，纯 requests 就行\n· 图像识别型（FunCaptchaClassification / HCaptchaClassification / ReCaptchaV2Classification）——API 只告诉你「点第几张」，token 是浏览器自己算的，必须有真浏览器\n\n三个坑：\n① 图片：必须传 Arkose 下发的原始题图。截图带箭头按钮、翻页点、角标，还被缩放 → confidences 全是 0（模型在瞎猜）。原图是 1000x400 的拼图，左右两个 img 用 background-position 各显示一块。\n② question：必须用 h2 的完整题目，不是左边角标。\n③ 成功判断：不能靠 token。挑战通过后 Arkose 销毁 enforcement frame，#FunCaptcha-Token 读不到，会误判成失败——我们因此把 5 单对的报成了 isSuccess=false，得用 report 接口改回来。\n\n环境要求：headless=False（Arkose 检测无头浏览器，无头会永远卡在 Verifying browser...）；locale="en-US"（否则中文系统出中文题目）。\n\n实测 8/8 通过，confidences 都是 5 个值、其中一个 1.0，答案分布在第 2/3/4/5 张都有。'}),
+
       P({name:'Thinkware 和解站', url:'https://twcamerasettlement.pnclassaction.com/', captcha:'hCaptcha（企业版 + 隐形）',
          sitekey:'2ae846cc-3076-4dc0-94fa-925e6abe48b6', taskType:'HCaptchaTaskProxyless + rqdata',
          submitField:'h-captcha-response + HCaptchaRqKey', result:'token 已拿到（4899 字符），提交待验证', code:CODE_TWC, date:'2026-12-09',
@@ -650,6 +763,20 @@ function seed(){
            {st:'✅', how:'Cloudflare 是托管挑战（cf-mitigated: challenge，标题 Just a moment），curl 和 curl_cffi 都过不了。改用浏览器 Console 做 ①②⑤，Python 只负责 ③④'}
          ]),
          note:'三道门：Cloudflare 托管挑战 → 企业版 rqdata → hCaptcha 隐形。\n\n① Cloudflare：直连（loc=CN）是硬拦截「Sorry, you have been blocked」；换日本节点后变成托管挑战「Just a moment...」，响应头 cf-mitigated: challenge。curl 和 curl_cffi 都过不了，因为挑战要执行 JS。三条路：A 换节点碰运气（挑战按 IP 信誉触发，我用美国机房 IP 拿到过 200）；B 浏览器过挑战后偷 cf_clearance + UA 塞进 session（免费）；C CloudFlareTaskS3 20 分 + 公网代理。\n\n② 企业版：页面里 window.Model.hCaptchaRqDataUrl = "/Claim/GetHCaptchaRqData"，提交时先 GET ?which=openentry 拿 {enabled, rqdata, rqkey}，再 hcaptcha.setData(widgetId,{rqdata}) + hcaptcha.execute(widgetId)。rqdata 是 v2: 开头的一次性串，exp 约 27 分钟。\n\n③ 表单：ASP.NET，__RequestVerificationToken 和 cookie 绑死，必须同一个 session 先 GET 再 POST。website 是蜜罐，填了就判机器人。\n\n关键教训：cf_clearance 绑定「出口 IP + User-Agent」，curl_cffi 的 impersonate=chrome 发的是 Windows UA，和 macOS 浏览器对不上，所以偷来的 cookie 用不了。\n\n工单结论：这个站 YesCaptcha 能出 token（测试号 3/3 成功，8~25 秒，约 4800 字符），失败是偶发的，不扣点，重试即可。'}),
+
+      /* ---- 12-10 客户工单：Turnstile 403，第一次完整跑通「买 token → 站点接受」 ---- */
+      P({name:'Citilink', url:'https://www.citilink.co.id/', captcha:'Turnstile（PerimeterX 前置）',
+         sitekey:'0x4AAAAAAD2Y6mBPawLlOxqY', taskType:'TurnstileTaskProxyless + pageAction',
+         submitField:'cf-turnstile-response（表单 body，不是请求头）', result:'302 跳转订票页 = 通过', code:CODE_CITILINK, date:'2026-12-10',
+         steps:S([
+           {st:'✅', how:'页面右下角 Cloudflare 徽标、无勾选框 → Turnstile。但响应头 Server: PWS/8.3.1.0.8 + X-Px 说明前面还有一层 PerimeterX，两层要分开判'},
+           {st:'✅', how:'控制台跑 [...document.querySelectorAll("[data-sitekey]")].map(e=>({sitekey:e.dataset.sitekey,action:e.dataset.action})) → sitekey 0x4AAAAAAD2Y6mBPawLlOxqY，action searchFlightB2C'},
+           {st:'✅', how:'TurnstileTaskProxyless 25 分 + pageAction:"searchFlightB2C"。缺 pageAction 就是 403——这是本次的根因'},
+           {st:'✅', how:'POST /flightsearch，表单 body 里 cf-turnstile-response。站点从 turnstile.getResponse() 取 token，只改隐藏域没用，要覆盖这个方法'},
+           {st:'✅', how:'判据：302 跳到 book2.citilink.co.id/?...&search=true。302 也是成功，别只看 200'},
+           {st:'✅', how:'403+X-Px=PerimeterX 拦的换 IP；406=要真 Chrome+反检测；302 回首页=token 被拒；200 没跳=表单没提交'}
+         ]),
+         note:'第一个「Turnstile 从买 token 到站点真的接受」的完整闭环，也是第一个客户工单实战。\n\n根因两条，缺一不可：\n① task 里缺 pageAction。这个站的 Turnstile 带 action=searchFlightB2C，不填的话 token 里的 action 是空的，站点校验对不上 → 403。\n② token 在请求体里，不在请求头。抓包看 POST /flightsearch，content-type 是 application/x-www-form-urlencoded，字段名 cf-turnstile-response 在 body 里。\n\n两层防护要分开判：\n第 1 层 PerimeterX（Server: PWS、X-Px）——按 IP + 浏览器指纹拦人，返回 403/406。curl_cffi impersonate=chrome 也过不了，必须真 Chrome + --disable-blink-features=AutomationControlled + 覆盖 navigator.webdriver + 印尼住宅 IP。\n第 2 层 Turnstile——我们买的 token 是给这一层的。\n\n接管 token 的正确姿势：站点读的是 turnstile.getResponse()，不是隐藏域。所以要在浏览器里覆盖这个方法（顺带包装 render 的 callback、拦截 form.submit / fetch / XHR 的 body）。只改隐藏域 → 请求体里还是站点自己的 token，白买。\n\n判定成功的坑：302 跳转就是成功，不是 200。而且 3 秒内浏览器可能还没跳完，pg.url 仍停在首页——所以判断要分两层：先看最终网址，没变再退回看 302 + location。只判第一层会把成功误报成失败。\n\n实测：BPN → AMQ，2026-12-11，1 成人，请求体里的 token 与购买的一致，302 跳 book2。\n\n【补充 12-10】客户指出：拿航班数据其实不用 Turnstile，走 dotrez-sky 的 GetToken + dotrez-qg4p1 的 availability/search/ssr 就行。实测确认——但这两个接口前面是 PerimeterX（Server: PWS/8.3.1.0.8、X-Px），连不存在的路径都 403，说明拦在 WAF 层，跟路径/参数/鉴权无关。curl_cffi impersonate=chrome 和 Playwright chromium 都过不了，换 token 类型更没用（它拦的不是验证码）。403 响应里的 CORS 头暴露了网关要 Ocp-Apim-Subscription-Key（Azure APIM 标志）+ Authorization，所以正常链路是：真浏览器+印尼住宅 IP 过 PerimeterX → GetToken 拿 bearer → ssr 带 Bearer + 订阅 key。教训：先问清楚客户的目标是「过验证码」还是「拿数据」，两者可能根本不是同一条路。\n\n【补充 12-10 晚】客户从印尼浏览器实测 GetToken → 200 OK，证明 PerimeterX 是能过的。判据看 X-Px 前缀：ht = hard block（机房 IP 走东京 PS-HND 就是 ht + 403），ms = 放行（印尼 PS-CGK 是 ms + 200）。这个站用的是 FECW / FECWS 而不是 _px3，Expires 到 2036 年，但绑定「出口 IP + User-Agent」，换节点换 UA 立刻失效。另外 GetToken 是 POST 带 605 字节 JSON body，不是 GET——我一开始探测用 GET 就错了。结论：客户这条路根本不需要 Turnstile，也不需要买我们的服务，把浏览器会话保持住就行。\n\n【最终结论 12-10】客户用 Reqable 拦截替换 token 实测：flightsearch 正常跳转（我们的方案被独立验证），但 v4/trip 仍失败。原因是两者不在一条链路——flightsearch 是网站表单由 Turnstile 守门，v4/trip 是 dotrez 网关靠 GetToken 的 bearer 鉴权。所以「换 token」对 v4/trip 可能压根不起作用，那个请求里可能根本没有 captcha 字段。明天 5 分钟能确认：看 v4/trip 请求体有没有 cf-turnstile-response / captcha 字段。没有 → 结案，问题在鉴权或参数。\n\n商业判断：这个客户大概率不会长期用我们，但值得把话说透——他是技术型的（自己抓包、用 Reqable、会读 X-Px），以后遇到别的站大概率还会回来。这次说清楚，换的是他下次的第一反应。'}),
     ],
     logs: [
       {id:uid(), date:'2026-12-01', site:'Steam', what:'跑通 solve，拿到第一张 P1_ token', result:'成功'},
@@ -667,7 +794,35 @@ function seed(){
       {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'浏览器 Console 拿到企业版 rqdata（v2: 开头）和 rqkey', result:'成功'},
       {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'自填 macOS UA 买 token → ERROR_CAPTCHA_UNSOLVABLE（6 秒失败）', result:'失败'},
       {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'去掉 userAgent 重试 → 拿到 4899 字符 token，exp 22:45', result:'成功'},
-      {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'浏览器偷 cf_clearance + UA 塞进 curl_cffi，仍 403（TLS 指纹对不上）', result:'失败'}
+      {id:uid(), date:'2026-12-09', site:'Thinkware 和解站', what:'浏览器偷 cf_clearance + UA 塞进 curl_cffi，仍 403（TLS 指纹对不上）', result:'失败'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'客户报 Turnstile token 提交 403，先分清是 PerimeterX 还是 Turnstile', result:'失败'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'curl 直连 403 + Server: PWS/8.3.1.0.8 + X-Px → 确认是 PerimeterX 在前', result:'失败'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'Playwright 自带 chromium 406，换真 Chrome + 反检测 + 印尼住宅 IP 才 200', result:'成功'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'控制台扫 [data-sitekey] 拿到 action=searchFlightB2C', result:'成功'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'只改隐藏域 cf-turnstile-response，请求体里还是站点自己的 token', result:'失败'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'覆盖 turnstile.getResponse() 接管 token，请求体与购买的一致', result:'成功'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'POST /flightsearch 返回 302 → book2.citilink.co.id/?...&search=true，验证码通过', result:'通过'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'客户指出拿航班数据不用 Turnstile，走 dotrez 的 GetToken + availability/search/ssr', result:'待验证'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'实测 dotrez-sky / dotrez-qg4p1：403 + Server: PWS + X-Px，连不存在的路径也 403 → WAF 层拦截', result:'失败'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'curl_cffi impersonate=chrome 和 Playwright chromium 都过不了 PerimeterX', result:'失败'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'403 的 CORS 头暴露 Ocp-Apim-Subscription-Key + Authorization → 网关是 Azure APIM', result:'成功'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'客户从印尼浏览器实测 GetToken → 200 OK，X-Px: ms PS-CGK（机房 IP 是 ht PS-HND + 403）', result:'通过'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'确认 GetToken 是 POST 带 605 字节 body，不是 GET；下发 FECW / FECWS 而非 _px3', result:'成功'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'客户用 Reqable 替换 token 实测：flightsearch 正常跳转，v4/trip 仍失败', result:'部分通过'},
+      {id:uid(), date:'2026-12-10', site:'Citilink', what:'结论：客户拿航班数据不需要 Turnstile，也不需要买我们的服务；难点是 PerimeterX + 住宅 IP', result:'结案'},
+
+      /* ---- 12-12 FunCaptcha 图像识别 ---- */
+      {id:uid(), date:'2026-12-12', site:'FunCaptcha 箭头题', what:'demo 站 iframe 写死 ?mkt=fi，题目变芬兰语；去掉并加 language=en 才出英文题', result:'成功'},
+      {id:uid(), date:'2026-12-12', site:'FunCaptcha 箭头题', what:'headless 模式永远卡在 Verifying browser...，改 headless=False + channel=chrome', result:'成功'},
+      {id:uid(), date:'2026-12-12', site:'FunCaptcha 箭头题', what:'截图 .challenge-container 当题图，confidences 全是 0，objects 给默认值 [0]', result:'失败'},
+      {id:uid(), date:'2026-12-12', site:'FunCaptcha 箭头题', what:'工单指出：传的是渲染截图不是原图，question 用的是左边角标 Top face icons', result:'失败'},
+      {id:uid(), date:'2026-12-12', site:'FunCaptcha 箭头题', what:'发现左右两个 img 共用同一个 blob: URL（1000x400 拼图），原图在这里', result:'成功'},
+      {id:uid(), date:'2026-12-12', site:'FunCaptcha 箭头题', what:'fetch(blob:) 被 Arkose 的 CSP 挡（TypeError: Failed to fetch），改用 new Image() + canvas + toDataURL()', result:'成功'},
+      {id:uid(), date:'2026-12-12', site:'FunCaptcha 箭头题', what:'换成原图 + h2 完整题目，confidences 变成 5 个值、其中一个 1.0，和 5 个翻页点对上', result:'成功'},
+      {id:uid(), date:'2026-12-12', site:'FunCaptcha 箭头题', what:'按 objects 次数翻页后提交，5 单全部 /fc/ca/ 返回 solved:true，但程序靠 token 判断误报成失败', result:'失败'},
+      {id:uid(), date:'2026-12-12', site:'FunCaptcha 箭头题', what:'用 report 接口把 5 单重新上报为 isSuccess=true，修正误报', result:'成功'},
+      {id:uid(), date:'2026-12-12', site:'FunCaptcha 箭头题', what:'成功判断改成 /fc/ca/ 的 solved:true → 页面 Verification complete → token 三级兜底', result:'成功'},
+      {id:uid(), date:'2026-12-12', site:'FunCaptcha 箭头题', what:'最终版 fc_solve.py 跑 3 单，3/3 通过，isSuccess=true 上报成功；累计 8/8', result:'通过'}
     ]
   };
   d.logs.forEach(l=>{
@@ -702,7 +857,23 @@ function seed(){
     {id:uid(), name:'rqdata（企业版）', sites:'Thinkware 和解站', params:'rqdata',
      desc:'hCaptcha 企业版的一次性凭证，v2: 开头，exp 约 27 分钟。从站点自己的接口拿（这里是 GET /Claim/GetHCaptchaRqData?which=openentry），传给 createTask。不传的话 token 能出来但网站一定不认。'},
     {id:uid(), name:'自填 UA 的陷阱', sites:'Thinkware 和解站', params:'userAgent',
-     desc:'hCaptcha 任务的 userAgent 字段只接受 GET /useragent 返回的值。自己填一个浏览器 UA 反而会 ERROR_CAPTCHA_UNSOLVABLE——工单实测：自填 macOS Chrome/158 的 6 秒就失败，不传 UA 的 3/3 成功。'}
+     desc:'hCaptcha 任务的 userAgent 字段只接受 GET /useragent 返回的值。自己填一个浏览器 UA 反而会 ERROR_CAPTCHA_UNSOLVABLE——工单实测：自填 macOS Chrome/158 的 6 秒就失败，不传 UA 的 3/3 成功。'},
+    {id:uid(), name:'PerimeterX（PWS）', sites:'Citilink', params:'X-Px, Server',
+     desc:'和 Cloudflare 并列的另一家防护（HUMAN Security）。判据：响应头 Server: PWS/8.3.1.0.8、X-Px: ht PS-xxx，cookie 是 FECAS / FECWS 而不是 _px3。403 = 硬拦（换 IP），406 = JS 挑战（要真浏览器）。curl_cffi impersonate=chrome 也过不了，必须真 Chrome + 反检测。'},
+    {id:uid(), name:'pageAction（Turnstile 也要）', sites:'Citilink, reCAPTCHA v3', params:'pageAction',
+     desc:'以前以为只有 v3 要填，其实 Turnstile 也带 action。不填的话 token 里的 action 是空的，站点校验对不上直接 403。查法：控制台 [...document.querySelectorAll("[data-sitekey]")].map(e=>({sitekey:e.dataset.sitekey,action:e.dataset.action}))。'},
+    {id:uid(), name:'token 落点：请求体 vs 请求头', sites:'Citilink, Netflix', params:'cf-turnstile-response',
+     desc:'token 不一定在请求头，也不一定在 JSON 里。Citilink 是 application/x-www-form-urlencoded 的表单 body，字段名 cf-turnstile-response；Netflix 藏在 GraphQL 的 variables.inputFields 数组里。唯一可靠的办法是抓包看 Payload 和 Content-Type，别信描述。'},
+    {id:uid(), name:'302 也是成功', sites:'Citilink, Thinkware 和解站', params:'',
+     desc:'表单提交成功时服务端通常返回 302 跳转，不是 200。看到 302 就以为失败是最常见的误判。判据要看 Location 跳到哪：跳到目标页 = 通过，跳回首页 = 被拒。'},
+    {id:uid(), name:'接管 token 的四种姿势', sites:'Citilink', params:'turnstile.getResponse',
+     desc:'站点取 token 的方式决定怎么接管：隐藏域 → 改 value；turnstile.getResponse() → 覆盖方法；render({callback}) → 包装回调；表单提交 → 拦截 form.submit()。Citilink 只改隐藏域无效，因为站点读的是 getResponse()。四种一起装最稳。'},
+    {id:uid(), name:'图像识别型 vs token 型', sites:'FunCaptcha 箭头题, reCAPTCHA v2 图像识别, hCaptcha 图像识别', params:'FunCaptchaClassification, HCaptchaClassification, ReCaptchaV2Classification',
+     desc:'两类任务的根本区别：\n· token 型（HCaptchaTaskProxyless / RecaptchaV3TaskProxyless / TurnstileTaskProxyless / CloudFlareTaskS3）——API 给你一串 token，塞进表单就完事，纯 requests 就行，异步轮询。\n· 图像识别型（名字以 Classification 结尾）——API 只告诉你「点第几张 / 点哪里」，**不返回 token**，token 是浏览器自己算的。所以必须有一个真浏览器，你自己去点。同步返回，一次 createTask 直接出结果。\n价格也差很多：token 型 20~30 分，图像识别型 3~8 分。'},
+    {id:uid(), name:'原始题图 vs 截图', sites:'FunCaptcha 箭头题', params:'image',
+     desc:'图像识别型最容易踩的坑：传「页面截图」而不是「接口下发的原始题图」。\n截图会带上箭头按钮、翻页圆点、角标文字，还被 CSS 缩放过，模型完全看不懂——表现是 confidences 全是 0，objects 给个默认值 [0]。\n正确做法：找 Arkose 下发的原图。FunCaptcha 的左右两个 img 共用同一个 blob: URL（1000x400 拼图），用 canvas 读出来转 base64。\n判断格式对不对的硬指标：confidences 的个数 == 候选个数（.pip 数量）。个数对上了说明模型看到了全部候选。'},
+    {id:uid(), name:'成功判断不能靠 token', sites:'FunCaptcha 箭头题', params:'solved, Verification complete',
+     desc:'挑战通过后 Arkose 会销毁 enforcement frame，#FunCaptcha-Token 就读不到了。如果靠「token 变没变」判断，会把成功误判成失败——我们因此把 5 单对的报成了 isSuccess=false。\n可靠信号按优先级：\n① POST /fc/ca/ 返回 {"solved":true}（最可靠）\n② 页面出现 Verification complete!\n③ token 变了（兜底）\n教训：成功判断写错不只是显示问题，还会通过 report 接口把对的结果报成错的，影响统计和结算。'}
   ];
 
   d.params = [
@@ -710,13 +881,13 @@ function seed(){
     {id:uid(), name:'websiteKey', cn:'sitekey', type:'string', where:'createTask 请求体', role:'标识是哪个站点的验证码', required:'必需', platform:'YesCaptcha', similar:'sitekey', diff:'异名同义，就是同一个东西', how:'F12 全局搜索 / 接口响应 / iframe src', source:'官方文档 + 实测', verified:'已验证'},
     {id:uid(), name:'userAgent', cn:'浏览器标识', type:'string', where:'createTask + 提交请求头', role:'让 token 与 UA 绑定', required:'推荐', platform:'YesCaptcha', similar:'浏览器 UA', diff:'只接受 GET /useragent 的返回值，自己编的不行', how:'GET /useragent', source:'官方文档', verified:'已验证'},
     {id:uid(), name:'isInvisible', cn:'隐形标记', type:'boolean', where:'createTask 请求体', role:'声明这是无勾选框的隐形验证码', required:'隐形时必需', platform:'YesCaptcha', similar:'size=invisible', diff:'页面参数与任务参数，含义相同写法不同', how:'iframe src 里 frame=checkbox-invisible', source:'实测', verified:'已验证'},
-    {id:uid(), name:'pageAction', cn:'动作名', type:'string', where:'createTask（v3）', role:'v3 打分的维度之一', required:'可选', platform:'YesCaptcha', similar:'grecaptcha.execute 的 action', diff:'异名同义', how:'页面 JS 里 execute(key,{action:"xxx"})', source:'官方文档', verified:'已验证'},
+    {id:uid(), name:'pageAction', cn:'动作名', type:'string', where:'createTask（v3 / Turnstile）', role:'v3 打分维度；Turnstile 的校验维度，不填就 403', required:'页面有 action 时必需', platform:'YesCaptcha', similar:'grecaptcha.execute 的 action / data-action', diff:'异名同义', how:'v3：execute(key,{action:"xxx"})；Turnstile：扫 [data-sitekey] 的 data-action', source:'官方文档 + 实测', verified:'已验证'},
     {id:uid(), name:'minScore', cn:'最低分', type:'number', where:'createTask（v3）', role:'低于该分数服务端自动重试', required:'可选', platform:'YesCaptcha', similar:'score', diff:'一个是要求，一个是结果', how:'官方文档', source:'官方文档', verified:'已验证'},
     {id:uid(), name:'g-recaptcha-response', cn:'v2 token 落点', type:'string', where:'提交表单', role:'把 token 交给站点', required:'必需', platform:'目标站点', similar:'h-captcha-response / captcha_text', diff:'异名同义：名字不同，作用完全一样', how:'页面 textarea 的 name', source:'抓包', verified:'已验证'},
     {id:uid(), name:'h-captcha-response', cn:'hCaptcha token 落点', type:'string', where:'提交 JSON', role:'把 token 交给站点', required:'必需', platform:'目标站点', similar:'g-recaptcha-response', diff:'异名同义；Epic 是否用它还没抓包确认', how:'抓一次真实登录请求', source:'推测', verified:'推测'},
     {id:uid(), name:'captcha_text', cn:'Steam 的 token 落点', type:'string', where:'ajaxverifyemail 表单', role:'把 token 交给 Steam', required:'必需', platform:'Steam', similar:'g-recaptcha-response', diff:'异名同义，但必须同时带 captchagid', how:'joinsteam.js / 抓包', source:'抓包', verified:'已验证'},
     {id:uid(), name:'captchagid', cn:'验证码会话 id', type:'string', where:'ajaxverifyemail 表单', role:'把 token 和本次验证码绑定', required:'必需', platform:'Steam', similar:'session id', diff:'同名不同义：不是 cookie 里的 session', how:'refreshcaptcha 响应里的 gid', source:'抓包', verified:'已验证'},
-    {id:uid(), name:'cf-turnstile-response', cn:'Turnstile token 落点', type:'string', where:'提交表单', role:'把 token 交给站点', required:'必需', platform:'目标站点', similar:'g-recaptcha-response', diff:'异名同义', how:'抓 dash.cloudflare.com 的登录请求', source:'推测', verified:'未知'},
+    {id:uid(), name:'cf-turnstile-response', cn:'Turnstile token 落点', type:'string', where:'提交表单的 body（不是请求头）', role:'把 token 交给站点', required:'必需', platform:'目标站点', similar:'g-recaptcha-response', diff:'异名同义；Citilink 实测在 x-www-form-urlencoded 的 body 里', how:'抓 Citilink 的 POST /flightsearch，看 Payload 而不是 Headers', source:'抓包', verified:'已验证'},
     {id:uid(), name:'rqdata', cn:'企业版附加数据', type:'string', where:'createTask', role:'企业版 hCaptcha 需要', required:'视站点', platform:'YesCaptcha', similar:'s 参数', diff:'不同厂商叫法不同', how:'加载验证码的那个请求', source:'官方文档', verified:'已验证'}
   ];
 
@@ -736,7 +907,15 @@ function seed(){
     {id:uid(), topic:'TLS 指纹', sites:'Epic Games, Cloudflare 5 秒盾', params:'',
      explain:'同一个 URL 浏览器能开、requests 403，多半是 JA3 指纹。curl_cffi 的 impersonate="chrome" 用 BoringSSL 复刻握手，能过第一层。'},
     {id:uid(), topic:'抓包定位字段', sites:'全部', params:'',
-     explain:'F12 → Network → 手动操作一次 → 看 Payload 的键名和 Content-Type。这是唯一可靠的字段名来源，文档只写平台侧参数。'}
+     explain:'F12 → Network → 手动操作一次 → 看 Payload 的键名和 Content-Type。这是唯一可靠的字段名来源，文档只写平台侧参数。'},
+    {id:uid(), topic:'多层防护的归因顺序', sites:'Citilink, Thinkware 和解站, Epic Games', params:'X-Px, cf-mitigated',
+     explain:'一个站可能同时有 PerimeterX + Turnstile，或 Cloudflare + hCaptcha。先看响应头归因到哪一层，再决定改什么：403+X-Px 换 IP，406 换真浏览器，403+JSON 说 captcha 才是 token 参数问题。归错层会白花 points。'},
+    {id:uid(), topic:'成功判据因站而异', sites:'Citilink, Google reCAPTCHA v2 demo, Netflix, Cloudflare 5 秒盾', params:'',
+     explain:'v2 demo 看页面提示「验证成功」；Citilink 看 302 跳到订票页；Netflix 看 errorDetail 不是 captcha 而是业务错误；5 秒盾看 content 里有 You Passed。没有统一标准，每个站都要先确定「什么算过」。'},
+    {id:uid(), topic:'浏览器自动化 vs 协议接口', sites:'Citilink, Thinkware 和解站', params:'',
+     explain:'协议接口（requests / curl_cffi）适合没有 JS 挑战的站；一旦前面有 PerimeterX 或 Cloudflare 托管挑战，就必须上真浏览器。Citilink 的 406 就是分水岭：curl_cffi 也过不去，只能 Playwright + 真 Chrome。'},
+    {id:uid(), topic:'分层判断避免误报', sites:'Citilink', params:'',
+     explain:'判断成功要按可靠性排序：最终网址 > 状态码 + Location > 页面内容。而且最终网址可能因为跳转没完成而滞后，所以第一层判不出来时要退回第二层，不能直接判失败。'}
   ];
 
   /* ============================================================
@@ -770,11 +949,11 @@ function seed(){
     SY('任务类型','reCAPTCHA v2','tasks/recaptcha-v2','✅','NoCaptchaTaskProxyless，demo 页通过'),
     SY('任务类型','reCAPTCHA v3','tasks/recaptcha-v3','✅','RecaptchaV3TaskProxyless；M1S7/M1S9 是固定 0.7/0.9 分'),
     SY('任务类型','hCaptcha','tasks/hcaptcha','✅','Steam / Epic 用过；隐形要加 isInvisible'),
-    SY('任务类型','Turnstile','tasks/turnstile','✅','返回字段叫 token，不叫 gRecaptchaResponse'),
+    SY('任务类型','Turnstile','tasks/turnstile','✅','返回字段叫 token；页面有 action 时必须填 pageAction（Citilink 实测）'),
     SY('任务类型','Cloudflare 5 秒盾','tasks/cloudflare-challenge','🟡','token 拿到了，提交还没验证'),
     SY('任务类型','图像识别 · reCAPTCHA 点选','tasks/recaptcha-classification','🟡','12-08 开始：先看清题图结构，再调分类接口'),
     SY('任务类型','图像识别 · hCaptcha 点选','tasks/hcaptcha-classification','🟡','12-08 开始：九宫格，可能一次多张图'),
-    SY('任务类型','图像识别 · FunCaptcha','tasks/funcaptcha-classification','⬜','Steam 不是这个，别搞混'),
+    SY('任务类型','图像识别 · FunCaptcha','tasks/funcaptcha-classification','✅','12-12 通关 8/8：必须传原图（不是截图）+ h2 完整题目；成功看 /fc/ca/ 的 solved'),
     SY('任务类型','图像识别 · AWS B-Captcha','tasks/aws-bcaptcha-classification','⬜',''),
     SY('任务类型','图片转文字','tasks/image-to-text','⬜','最基础的一种，纯 OCR'),
 
@@ -782,7 +961,7 @@ function seed(){
     SY('实战指南','判断网站用的是哪种验证码','guides/identify-captcha','✅','扫 script[src] 看 api.js / enterprise.js / hcaptcha / turnstile'),
     SY('实战指南','找 reCAPTCHA 参数','guides/find-recaptcha-parameters','✅','findRecaptchaClients() + ___grecaptcha_cfg'),
     SY('实战指南','找 hCaptcha 参数','guides/find-hcaptcha-parameters','✅','data-sitekey / iframe src / 接口下发'),
-    SY('实战指南','找 Turnstile 参数','guides/find-turnstile-parameters','✅','0x 开头，搜 cf-turnstile'),
+    SY('实战指南','找 Turnstile 参数','guides/find-turnstile-parameters','✅','0x 开头，搜 cf-turnstile；action 扫 [data-sitekey] 的 data-action'),
     SY('实战指南','reCAPTCHA v2 图像识别模拟点击（Selenium）','guides/recaptcha-click-selenium','⬜',''),
     SY('实战指南','hCaptcha 图像识别模拟点击（Selenium）','guides/hcaptcha-click-selenium','⬜',''),
 
@@ -809,10 +988,54 @@ function seed(){
   /* 站点分类：实战层按验证码家族分组，和教材的「任务类型」一一对应 */
   d.projects.forEach(p => { if(!p.cat) p.cat = CAT[p.name] || '其他' });
 
-  d.seedVersion = 4;          /* 存档版本：低于这个数就补新种子 / 跑迁移（见 load） */
+  d.seedVersion = 7;          /* 存档版本：低于这个数就补新种子 / 跑迁移（见 load） */
   d.plan = PLAN_SEED.map(([day,task,accept]) => ({id:uid(), day, task, accept, st:'⬜', note:''}));
   d.daily = [];
   d.special = [];
+
+  /* 客服话术库：客户问什么 → 直接复制 answer 发出去。
+     basis 是内部备注（文档行号 + 为什么这么回），别发给客户。 */
+  d.cs = [
+    {id:uid(), date:'2026-12-09',
+     title:'AdsPower 火狐内核（FlowerBrowser）每次都要重装扩展',
+     scene:'影刀 RPA + AdsPower 客户。Chrome 环境不用重装，火狐环境每建一个新环境都要重装一次 YesCaptcha 扩展。',
+     question:'你们有火狐版本的插件吗？我用 AdsPower，Chrome 环境不用重装，火狐环境每次都要重新装一遍。',
+     answer:`您好，您发的这个说明是对的，正好解释了您遇到的情况，我补充两点：
+
+一、为什么 Chrome 不用重装、Firefox 每次都要装
+
+AdsPower 的「应用中心 / 团队扩展」是给 SunBrowser（Chrome 内核）用的，在后台添加一次，所有环境都能勾选启用，所以新建的 Chrome 环境里扩展自动就在。
+
+FlowerBrowser 是火狐内核，AdsPower 的插件管理管不到它，扩展只能装进浏览器内部；而每个新环境都是一份干净的火狐配置，所以每个环境都要装一次。这是 AdsPower 的机制，不是插件本身的问题。
+
+二、关于"改 config 文件预填密钥"
+
+这个办法只适用于 Chrome 安装包（zip 解压后改 config.js 里的 clientKey，再"加载已解压的扩展程序"）。火狐的 .xpi 是签名包，改过之后签名失效，普通 Firefox 会直接拒绝安装，所以火狐这边只能装完在工具栏点开插件、手动填一次 clientKey。
+
+给您的建议：
+
+1. 如果业务允许，优先用 SunBrowser（Chrome 内核）环境：应用中心加一次扩展，对所有环境生效，最省事，影刀那边也不用每个环境单独处理。
+2. 如果必须用 FlowerBrowser：每个环境装完手动填一次 clientKey（就一次，之后该环境一直有效）；另外可以试试用「复制环境」把已经配好的环境复制出来，扩展一般会跟着过去，能省掉重复安装。
+3. 版本提醒：火狐包目前是 0.4.6（2026-10-31），Chrome 包是 1.4.12（2026-11-10）。火狐商店的版本可能比官网安装包旧，建议直接从官网下载 .xpi 装最新版。
+
+火狐安装包：https://api.yescaptcha.com/extension/firefox/latest
+
+安装步骤：下载 .xpi → 打开 about:addons → 右上角齿轮 → "从文件安装附加组件" → 选文件 → 点工具栏插件图标填 clientKey。
+
+影刀那边不用改流程：它调用 AdsPower 打开环境时，扩展是环境自带的，只要环境里装好了就能用。
+
+方便的话，您截一张 FlowerBrowser 里装好插件后的工具栏图，我帮您确认装对了没有。`,
+     basis:`【文档依据 · docs-full.txt 行号】
+· 3178 —— config.js 预填 clientKey，写在「Installing the Chrome package」一节下面，只对 Chrome 包成立
+· 3186-3190 —— 火狐安装三步：下载 .xpi → about:addons → 齿轮「Install Add-on From File…」→ 填 clientKey，没有 config 这一步
+· 3194 —— 反检测浏览器（BitBrowser 等）都是 Chrome 内核，在扩展中心统一管理，可对所有环境生效
+· 3169 —— 火狐商店版本可能滞后，用官网安装包取最新
+
+【内部备注 · 别发给客户】
+· 客户自己查到的豆包结论是对的：AdsPower 应用中心/团队扩展只对 SunBrowser 生效，FlowerBrowser 的扩展要在浏览器内部装，不进 AdsPower 插件列表 —— 这就是"Chrome 不用重装、Firefox 每次要装"的根因。
+· 原来那版草稿写"编辑安装包中的 config 文件配置密钥"是错的：只对 Chrome 包成立，火狐 .xpi 改完签名失效，普通 Firefox 会拒绝安装。
+· 版本号：Firefox 0.4.6 / 0.9 MB / 2026-10-31；Chrome 1.4.12 / 1.1 MB / 2026-11-10。`}
+  ];
   d.compareSel = [];
   d.tab = 'syllabus';
   d.cmpDims = DEFAULT_DIMS.map(x=>Object.assign({id:uid(), custom:false}, x));
@@ -825,7 +1048,7 @@ function seed(){
 const KEY = 'yc-lab-v8';
 const STEPS = ['认类型','找参数','买 token','交 token','被接受','排查'];
 const CYCLE = ['⬜','🟡','✅','⚠️'];      /* 空 → 在学 → 完成 → 有问题 */
-const TABS = [['syllabus','教材进度'],['plan','30 天计划'],['steps','实战站点'],['concepts','共同知识'],['compare','差异对比'],['params','参数分析'],['links','知识关联']];
+const TABS = [['syllabus','教材进度'],['plan','30 天计划'],['steps','实战站点'],['concepts','共同知识'],['compare','差异对比'],['params','参数分析'],['links','知识关联'],['cs','客服话术'],['quiz','复习自测']];
 const VERIFY = ['已验证','推测','未知'];
 const SYL_CYCLE = ['⬜','🟡','✅'];          /* 教材状态：没学 → 在学 → 会了 */
 const CAT_ORDER = ['hCaptcha','reCAPTCHA v2','reCAPTCHA v3','Turnstile','Cloudflare 盾','图像识别','其他'];
@@ -836,7 +1059,8 @@ const CAT = {
   'reCAPTCHA v3':'reCAPTCHA v3', 'Google reCAPTCHA v3 demo':'reCAPTCHA v3', 'Netflix':'reCAPTCHA v3',
   'Cloudflare Turnstile':'Turnstile', 'Cloudflare 5 秒盾':'Cloudflare 盾',
   'reCAPTCHA v2 图像识别':'图像识别', 'hCaptcha 图像识别':'图像识别',
-  'Thinkware 和解站':'hCaptcha'
+  'FunCaptcha 箭头题':'图像识别',
+  'Thinkware 和解站':'hCaptcha', 'Citilink':'Turnstile'
 };
 
 const uid = () => Math.random().toString(36).slice(2,9);
@@ -868,8 +1092,9 @@ function load(){
   try{
     const raw = localStorage.getItem(KEY);
     const base = seed();
-    /* 先抓住种子里的项目和教材：下面 Object.assign 会把 base.projects 整个换掉 */
+    /* 先抓住种子里的项目、教材、日志：下面 Object.assign 会把 base 上这些整个换掉 */
     const seedProjects = base.projects, seedSyl = base.syllabus, seedVer = base.seedVersion;
+    const seedLogs = base.logs;
     if(!raw) return base;
     const parsed = JSON.parse(raw);
     const oldVer = parsed.seedVersion || 1;      /* 存档自己的版本号，必须在 assign 之前取 */
@@ -897,6 +1122,19 @@ function load(){
         });
       }
 
+      /* 迁移 6 → 7：12-12 FunCaptcha 通关。
+         补种子里新增的日志（按「日期+站点+内容」去重，你手动加的不会重复），
+         并把教材里还是 ⬜ 的那条改成种子里的状态（手动改过的不动）。 */
+      if(oldVer < 7){
+        const key = l => `${l.date}|${l.site}|${l.what}`;
+        const have = new Set((d.logs || []).map(key));
+        (seedLogs || []).forEach(l => { if(!have.has(key(l))) d.logs.push(l) });
+        (d.syllabus || []).forEach(s => {
+          const ss = (seedSyl || []).find(x => x.name === s.name && x.sec === s.sec);
+          if(ss && s.st === '⬜' && ss.st !== '⬜'){ s.st = ss.st; s.note = ss.note }
+        });
+      }
+
       d.seedVersion = seedVer;
     }
     /* 老存档没有教材进度 → 直接用种子那份 */
@@ -914,13 +1152,16 @@ function save(){
   clearTimeout(timer);
   timer = setTimeout(()=>{ try{ localStorage.setItem(KEY, JSON.stringify(db)) }catch(e){ toast('保存失败') } }, 250);
 }
-let db = load(), timer = null, scrollTo = null;
+let db = load(), timer = null, scrollTo = null, scrollEl = null;
 if(!db.tab) db.tab = 'syllabus';
 if(!db.compareSel) db.compareSel = [];
 if(!db.cmpDims) db.cmpDims = DEFAULT_DIMS.map(x=>Object.assign({id:uid(), custom:false}, x));
 if(!db.plan) db.plan = PLAN_SEED.map(([day,task,accept]) => ({id:uid(), day, task, accept, st:'⬜', note:''}));
 if(!db.daily) db.daily = [];
 if(!db.special) db.special = [];
+if(!db.quiz) db.quiz = {};
+if(db.quizOnlyWrong === undefined) db.quizOnlyWrong = false;
+if(!db.cs) db.cs = [];
 
 /* ============================================================
    渲染
@@ -928,9 +1169,12 @@ if(!db.special) db.special = [];
 function render(){
   document.getElementById('tabs').innerHTML = TABS.map(([k,t])=>
     `<button class="${db.tab===k?'on':''}" onclick="setTab('${k}')">${t}</button>`).join('');
-  const V = {syllabus:vSyllabus, plan:vPlan, steps:vSteps, concepts:vConcepts, compare:vCompare, params:vParams, links:vLinks}[db.tab] || vSyllabus;
+  const V = {syllabus:vSyllabus, plan:vPlan, steps:vSteps, concepts:vConcepts, compare:vCompare, params:vParams, links:vLinks, cs:vCs, quiz:vQuiz}[db.tab] || vSyllabus;
   document.getElementById('view').innerHTML = V();
+  if(db.tab === 'cs') fitCs();          /* 话术页渲染完把 textarea 撑到内容高度 */
+  if(db.tab === 'steps') fitNotes();    /* 实战站点页的「分析记录」也撑开 */
   if(scrollTo){ const el=document.getElementById('c-'+scrollTo); if(el) el.scrollIntoView({block:'start'}); scrollTo=null }
+  if(scrollEl){ const el=document.getElementById(scrollEl); if(el) el.scrollIntoView({block:'center'}); scrollEl=null }
 }
 function setTab(t){ db.tab = t; save(); render(); window.scrollTo(0,0) }
 
@@ -1060,7 +1304,7 @@ function matrixHtml(){
         `<span class="cell ${s.st==='✅'?'ok':s.st==='🟡'?'doing':s.st==='⚠️'?'warn':''}" title="${STEPS[i]}" onclick="cycle('${p.id}',${i})">${i+1}</span>`).join('')}</span>
       <span class="hint" style="width:44px;text-align:right">${done(p)}/6</span>
     </div>`).join('')}`).join('')}
-  <div class="hint" style="margin-top:8px">第 5 格 = 服务端真的接受。现在只有 demo 页是绿的。</div>`;
+  <div class="hint" style="margin-top:8px">第 5 格 = 服务端真的接受。现在绿的：v2 demo、recaptcha.net 镜像、Citilink。</div>`;
 }
 
 function cardHtml(p){
@@ -1322,6 +1566,123 @@ function vLinks(){
 }
 
 /* ============================================================
+   ⑥ 客服话术：客户问题 → 可直接粘贴的回复
+   ============================================================ */
+function vCs(){
+  return `<div class="card">
+    <h2>客服话术库</h2>
+    <p class="hint" style="margin:0 0 10px">客户问什么 → 点「复制话术」直接发出去。「依据」是内部备注（文档行号 + 为什么这么回），别发给客户。</p>
+    ${db.cs.map(c=>`
+      <div class="item">
+        <div class="row" style="justify-content:space-between">
+          <b id="ct-${c.id}">${esc(c.title)}</b>
+          <div class="row">
+            <button onclick="copyCs('${c.id}')">复制话术</button>
+            <button class="danger" style="padding:2px 8px" onclick="rmRow('cs','${c.id}')">删</button>
+          </div>
+        </div>
+        <div class="fields" style="margin-top:8px;grid-template-columns:2fr 1fr">
+          ${cf('cs',c,'title','标题')}
+          ${cf('cs',c,'date','日期')}
+        </div>
+        <label class="f" style="margin-top:8px">场景 / 客户画像</label>
+        <textarea data-c="cs" data-id="${c.id}" data-k="scene" style="min-height:56px">${esc(c.scene)}</textarea>
+        <label class="f" style="margin-top:8px">客户问题（原话）</label>
+        <textarea data-c="cs" data-id="${c.id}" data-k="question" style="min-height:60px">${esc(c.question)}</textarea>
+        <label class="f" style="margin-top:8px">话术正文（可直接粘贴）</label>
+        <textarea data-c="cs" data-id="${c.id}" data-k="answer" style="min-height:300px">${esc(c.answer)}</textarea>
+        <label class="f" style="margin-top:8px">依据 / 内部备注（别发给客户）</label>
+        <textarea data-c="cs" data-id="${c.id}" data-k="basis" style="min-height:110px">${esc(c.basis)}</textarea>
+      </div>`).join('')}
+    <button onclick="addRow('cs')">＋ 加一条话术</button>
+  </div>`;
+}
+/* 复制话术正文。navigator.clipboard 在 http://192.168.x.x 这种非 https 地址下
+   浏览器会当成"不安全上下文"直接拒绝，所以失败时退回到 textarea + execCommand */
+function copyCs(id){
+  const c = db.cs.find(x=>x.id===id); if(!c) return;
+  const text = c.answer || '';
+  const fallback = () => {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;top:-9999px';
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); toast('话术已复制') }catch(e){ toast('复制失败，手动选中吧') }
+    ta.remove();
+  };
+  if(navigator.clipboard && window.isSecureContext){
+    navigator.clipboard.writeText(text).then(()=>toast('话术已复制'), fallback);
+  } else fallback();
+}
+/* 话术正文动辄上千字，textarea 固定高度只能看到一小截。
+   渲染后按 scrollHeight 把高度撑开，整段话术一眼看完，不用在框里滚。 */
+function fitTa(sel){
+  document.querySelectorAll(sel).forEach(t=>{
+    t.style.height = 'auto';                       /* 先归零，否则只会越撑越高 */
+    t.style.height = (t.scrollHeight + 4) + 'px';
+  });
+}
+function fitCs(){ fitTa('textarea[data-c="cs"]') }
+function fitNotes(){ fitTa('textarea[data-k="note"]') }
+
+/* ============================================================
+   ⑦ 复习自测：87 题，答错给解析
+   ============================================================ */
+function vQuiz(){
+  const st = db.quiz || {};
+  const answered = QUIZ.filter(q=>st[q.id]).length;
+  const right = QUIZ.filter(q=>st[q.id] && st[q.id].ok).length;
+  const wrong = answered - right;
+  const list = db.quizOnlyWrong ? QUIZ.filter(q=>st[q.id] && !st[q.id].ok) : QUIZ;
+  const secs = [...new Set(list.map(q=>q.sec))];
+  return `<div class="card">
+    <h2>复习自测 <span class="hint">（共 ${QUIZ.length} 题）</span></h2>
+    <div class="row" style="gap:14px;font-size:13px;margin-bottom:10px">
+      <span>已答 <b>${answered}</b>/${QUIZ.length}</span>
+      <span style="color:var(--ok)">答对 <b>${right}</b></span>
+      <span style="color:var(--bad)">答错 <b>${wrong}</b></span>
+      <span class="hint">正确率 ${answered?Math.round(right/answered*100):0}%</span>
+    </div>
+    <div class="row">
+      <button class="${db.quizOnlyWrong?'primary':''}" onclick="toggleWrong()">只看错题（${wrong}）</button>
+      <button onclick="resetQuiz()">清空重做</button>
+    </div>
+  </div>
+  ${secs.map(sec=>`<div class="card">
+    <h2>${esc(sec)}</h2>
+    ${list.filter(q=>q.sec===sec).map(q=>qCard(q, st[q.id])).join('')}
+  </div>`).join('')||'<div class="card hint">没有错题，全对了。</div>'}`;
+}
+
+function qCard(q, st){
+  const L = ['A','B','C','D'];
+  return `<div class="qcard" id="q-${q.id}">
+    <div class="qh"><span class="qid">${q.id.slice(1)}</span>${esc(q.q)}</div>
+    <div class="opts">
+      ${q.o.map((o,i)=>{
+        let cls = '';
+        if(st){ if(i===q.a) cls='right'; else if(i===st.pick) cls='wrong'; }
+        return `<label class="opt ${cls}">
+          <input type="radio" name="${q.id}" ${st && st.pick===i?'checked':''} onchange="answer('${q.id}',${i})">
+          <span class="ol">${L[i]}</span>${esc(o)}</label>`;
+      }).join('')}
+    </div>
+    ${st ? `<div class="qres ${st.ok?'ok':'bad'}">
+      <b>${st.ok?'✅ 答对':'❌ 答错，正确答案是 '+L[q.a]}</b>
+      <p class="qwhy">${esc(q.why)}</p></div>` : ''}
+  </div>`;
+}
+function answer(id, i){
+  const q = QUIZ.find(x=>x.id===id);
+  db.quiz[id] = {pick:i, ok:i===q.a};
+  save(); scrollEl = 'q-'+id; render();
+}
+function toggleWrong(){ db.quizOnlyWrong = !db.quizOnlyWrong; save(); render(); }
+function resetQuiz(){
+  if(!confirm('清空所有作答记录？')) return;
+  db.quiz = {}; save(); render();
+}
+
+/* ============================================================
    通用：可编辑字段 / 增删
    ============================================================ */
 function cf(coll,row,k,label){
@@ -1338,6 +1699,9 @@ function refreshRowTitle(coll, row){
     const t = document.getElementById('lt-'+row.id); if(t) t.textContent = row.topic;
     const s = document.getElementById('ls-'+row.id); if(s) s.innerHTML = siteLinks(row.sites);
   }
+  if(coll === 'cs'){
+    const t = document.getElementById('ct-'+row.id); if(t) t.textContent = row.title;
+  }
 }
 function addRow(coll){
   if(coll==='concepts') db.concepts.push({id:uid(), name:'新概念', desc:'', sites:'', params:''});
@@ -1345,6 +1709,7 @@ function addRow(coll){
   if(coll==='links') db.links.push({id:uid(), topic:'新知识点', explain:'', sites:'', params:''});
   if(coll==='daily') db.daily.push({id:uid(), date:today(), day:'', goal:'', code:'', done:'', err:'', fix:'', weak:'', self:''});
   if(coll==='special') db.special.push({id:uid(), date:today(), topic:'', need:'', api:'', params:'', resp:'', file:'', env:'', result:'', root:'', fix:'', newknow:'', next:''});
+  if(coll==='cs') db.cs.push({id:uid(), date:today(), title:'新话术', scene:'', question:'', answer:'', basis:''});
   save(); render();
 }
 function rmRow(coll,id){
@@ -1421,6 +1786,7 @@ document.addEventListener('input', e=>{
   if(el.dataset.c){
     const row = db[el.dataset.c].find(x=>x.id===el.dataset.id);
     if(row){ row[el.dataset.k] = el.value; save(); refreshRowTitle(el.dataset.c, row) }
+    if(el.dataset.c === 'cs' && el.tagName === 'TEXTAREA') fitCs();   /* 边打字边撑高 */
     return;
   }
   if(el.dataset.stepHow !== undefined && el.dataset.p){
@@ -1431,6 +1797,7 @@ document.addEventListener('input', e=>{
   if(el.dataset.p && el.dataset.k){
     const p = db.projects.find(x=>x.id===el.dataset.p);
     if(p){ p[el.dataset.k] = el.value; save() }
+    if(el.dataset.k === 'note' && el.tagName === 'TEXTAREA') fitNotes();   /* 边打字边撑高 */
   }
 });
 document.addEventListener('change', e=>{
@@ -1476,8 +1843,10 @@ window.cycle=cycle; window.setStep=setStep; window.jump=jump; window.setTab=setT
 window.cycleSyl=cycleSyl;
 window.addLog=addLog; window.rmLog=rmLog; window.delProject=delProject;
 window.copyCode=copyCode; window.exportData=exportData; window.importData=importData;
+window.copyCs=copyCs;
 window.addProject=addProject; window.addRow=addRow; window.rmRow=rmRow; window.toggleCmp=toggleCmp;
 window.addDim=addDim; window.rmDim=rmDim; window.cyclePlan=cyclePlan;
+window.answer=answer; window.toggleWrong=toggleWrong; window.resetQuiz=resetQuiz;
 
 render();
 </script>
